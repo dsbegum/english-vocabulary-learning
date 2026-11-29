@@ -1,0 +1,19 @@
+import { APP_INFO, NAV_ITEMS } from '../data/appConfig.js';
+
+export const DEFAULT_PAGE = 'home';
+
+export function getPageTitle(pageId) {
+  if (pageId === 'lesson') {
+    return `Today's Vocabulary · ${APP_INFO.name}`;
+  }
+
+  const matchedItem = NAV_ITEMS.find((item) => item.id === pageId);
+  if (!matchedItem || matchedItem.id === DEFAULT_PAGE) {
+    return APP_INFO.name;
+  }
+  return `${matchedItem.label} · ${APP_INFO.name}`;
+}
+
+export function joinClasses(...classes) {
+  return classes.filter(Boolean).join(' ');
+}
