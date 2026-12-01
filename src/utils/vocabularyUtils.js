@@ -15,6 +15,141 @@ export function getVocabularyByLevel(level, entries = vocabulary) {
   return entries.filter((entry) => entry.level === targetLevel);
 }
 
+export function getDailyPracticeVocabulary(
+  level,
+  entries = vocabulary,
+  limit = 5,
+  excludeIds = []
+) {
+  const levelEntries = getVocabularyByLevel(level, entries);
+  if (!Array.isArray(excludeIds) || excludeIds.length === 0) {
+    return levelEntries.slice(0, limit);
+  }
+  const excludedSet = new Set(excludeIds);
+  return levelEntries
+    .filter((entry) => !excludedSet.has(entry.id))
+    .slice(0, limit);
+}
+
+export function getReviewVocabulary({
+  entries = vocabulary,
+  learnedIds = [],
+  excludeIds = [],
+  preferredLevel = '',
+  limit = 5,
+} = {}) {
+  if (!Array.isArray(learnedIds) || learnedIds.length === 0) {
+    return [];
+  }
+
+  const learnedSet = new Set(learnedIds);
+  const excludedSet = new Set(excludeIds);
+  const normalizedPreferred = normalizeLevel(preferredLevel);
+
+  const eligibleEntries = entries.filter(
+    (entry) => learnedSet.has(entry.id) && !excludedSet.has(entry.id)
+  );
+
+  if (!normalizedPreferred) {
+    return eligibleEntries.slice(0, limit);
+  }
+
+  const sameLevel = eligibleEntries.filter(
+    (entry) => entry.level === normalizedPreferred
+  );
+  const otherLevels = eligibleEntries.filter(
+    (entry) => entry.level !== normalizedPreferred
+  );
+
+  return [...sameLevel, ...otherLevels].slice(0, limit);
+}
+
+export function getLearnedVocabulary(entries = vocabulary, learnedIds = []) {
+  if (!Array.isArray(learnedIds) || learnedIds.length === 0) {
+    return [];
+  }
+  const learnedSet = new Set(learnedIds);
+  return entries.filter((entry) => learnedSet.has(entry.id));
+}
+
+function shuffleItems(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export function buildExamQuestions(level, entries = vocabulary, limit = 5) {
+  const targetEntries = getDailyPracticeVocabulary(level, entries, limit);
+  if (targetEntries.length === 0) {
+    return [];
+  }
+
+  const normalizedTargetLevel = normalizeLevel(level);
+  const sameLevelPool = entries.filter(
+    (item) => item.level === normalizedTargetLevel
+  );
+  const otherLevelPool = entries.filter(
+    (item) => item.level !== normalizedTargetLevel
+  );
+  const orderedPool = [...sameLevelPool, ...otherLevelPool];
+
+  const questions = [];
+
+  for (const target of targetEntries) {
+    const correctMeaning = String(target.definition || '').trim();
+    if (!correctMeaning) {
+      continue;
+    }
+
+    const usedMeanings = new Set([correctMeaning.toLowerCase()]);
+    const distractors = [];
+
+    for (const candidate of orderedPool) {
+      if (candidate.id === target.id) {
+        continue;
+      }
+      const candidateMeaning = String(candidate.definition || '').trim();
+      const normalizedMeaning = candidateMeaning.toLowerCase();
+      if (!candidateMeaning || usedMeanings.has(normalizedMeaning)) {
+        continue;
+      }
+
+      usedMeanings.add(normalizedMeaning);
+      distractors.push({
+        id: `choice-${candidate.id}`,
+        text: candidateMeaning,
+      });
+
+      if (distractors.length === 3) {
+        break;
+      }
+    }
+
+    if (distractors.length < 3) {
+      continue;
+    }
+
+    const correctChoiceId = `choice-${target.id}`;
+    const choices = shuffleItems([
+      { id: correctChoiceId, text: correctMeaning },
+      ...distractors,
+    ]);
+
+    questions.push({
+      id: `exam-${target.id}`,
+      word: target.word,
+      level: target.level,
+      correctChoiceId,
+      choices,
+    });
+  }
+
+  return questions;
+}
+
 export function getExpressionsByLevel(level, entries = expressions) {
   const targetLevel = normalizeLevel(level);
   if (!targetLevel) {

@@ -11,6 +11,7 @@ export const NAV_ITEMS = [
   { id: 'levels', label: 'Levels' },
   { id: 'vocabulary', label: 'Vocabulary' },
   { id: 'expressions', label: 'Expressions' },
+  { id: 'archive', label: 'Archive' },
   { id: 'add-vocabulary', label: 'Add Word' },
   { id: 'about', label: 'About' },
 ];

@@ -3,21 +3,47 @@ import MainLayout from './components/MainLayout.jsx';
 import HomePage from './pages/HomePage.jsx';
 import LevelSelectionPage from './pages/LevelSelectionPage.jsx';
 import LessonPage from './pages/LessonPage.jsx';
+import DailyPracticePage from './pages/DailyPracticePage.jsx';
+import ExamPage from './pages/ExamPage.jsx';
 import VocabularyPage from './pages/VocabularyPage.jsx';
 import ExpressionsPage from './pages/ExpressionsPage.jsx';
 import AddVocabularyPage from './pages/AddVocabularyPage.jsx';
+import ArchivePage from './pages/ArchivePage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
+import {
+  loadExamHistory,
+  loadPracticeProgress,
+  mergeUniqueIds,
+  saveExamHistory,
+  savePracticeProgress,
+} from './utils/practiceStorage.js';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState(DEFAULT_PAGE);
   const [selectedLevel, setSelectedLevel] = useState(null);
   const [vocabularyList, setVocabularyList] = useState(initialVocabulary);
+  const [initialProgress] = useState(() => loadPracticeProgress());
+  const [assignedWordIds, setAssignedWordIds] = useState(
+    initialProgress.assignedWordIds
+  );
+  const [learnedWordIds, setLearnedWordIds] = useState(
+    initialProgress.learnedWordIds
+  );
+  const [examHistory, setExamHistory] = useState(() => loadExamHistory());
 
   useEffect(() => {
     document.title = getPageTitle(currentPage);
   }, [currentPage]);
+
+  useEffect(() => {
+    savePracticeProgress({ assignedWordIds, learnedWordIds });
+  }, [assignedWordIds, learnedWordIds]);
+
+  useEffect(() => {
+    saveExamHistory(examHistory);
+  }, [examHistory]);
 
   const handleNavigate = (pageId) => {
     setCurrentPage(pageId);
@@ -28,14 +54,70 @@ export default function App() {
     setVocabularyList((prev) => [...prev, newEntry]);
   };
 
+  const handleToggleLearnedWord = (wordId) => {
+    if (!wordId) {
+      return;
+    }
+    setLearnedWordIds((prev) =>
+      prev.includes(wordId)
+        ? prev.filter((id) => id !== wordId)
+        : [...prev, wordId]
+    );
+  };
+
+  const handleCompletePracticeSession = (completedNewWordIds) => {
+    if (!Array.isArray(completedNewWordIds) || completedNewWordIds.length === 0) {
+      return;
+    }
+    setAssignedWordIds((prev) => mergeUniqueIds(prev, completedNewWordIds));
+    setLearnedWordIds((prev) => mergeUniqueIds(prev, completedNewWordIds));
+  };
+
+  const handleSaveExamAttempt = (attempt) => {
+    if (!attempt || !attempt.id) {
+      return;
+    }
+    setExamHistory((prev) => [attempt, ...prev]);
+  };
+
   const renderPage = () => {
     switch (currentPage) {
+      case 'exam':
+        return (
+          <ExamPage
+            selectedLevel={selectedLevel}
+            vocabularyList={vocabularyList}
+            examHistory={examHistory}
+            onSaveExamAttempt={handleSaveExamAttempt}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'daily-practice':
+        return (
+          <DailyPracticePage
+            selectedLevel={selectedLevel}
+            vocabularyList={vocabularyList}
+            assignedWordIds={assignedWordIds}
+            learnedWordIds={learnedWordIds}
+            onToggleLearnedWord={handleToggleLearnedWord}
+            onCompleteSession={handleCompletePracticeSession}
+            onNavigate={handleNavigate}
+          />
+        );
       case 'expressions':
         return <ExpressionsPage />;
       case 'vocabulary':
         return (
           <VocabularyPage
             vocabularyList={vocabularyList}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'archive':
+        return (
+          <ArchivePage
+            vocabularyList={vocabularyList}
+            learnedWordIds={learnedWordIds}
             onNavigate={handleNavigate}
           />
         );

@@ -6,6 +6,15 @@ export function getPageTitle(pageId) {
   if (pageId === 'lesson') {
     return `Today's Vocabulary · ${APP_INFO.name}`;
   }
+  if (pageId === 'daily-practice') {
+    return `Daily Practice · ${APP_INFO.name}`;
+  }
+  if (pageId === 'exam') {
+    return `Daily Exam · ${APP_INFO.name}`;
+  }
+  if (pageId === 'archive') {
+    return `Vocabulary Archive · ${APP_INFO.name}`;
+  }
 
   const matchedItem = NAV_ITEMS.find((item) => item.id === pageId);
   if (!matchedItem || matchedItem.id === DEFAULT_PAGE) {
