@@ -15,6 +15,9 @@ export function getPageTitle(pageId) {
   if (pageId === 'archive') {
     return `Vocabulary Archive · ${APP_INFO.name}`;
   }
+  if (pageId === 'revision') {
+    return `Revision Mode · ${APP_INFO.name}`;
+  }
 
   const matchedItem = NAV_ITEMS.find((item) => item.id === pageId);
   if (!matchedItem || matchedItem.id === DEFAULT_PAGE) {

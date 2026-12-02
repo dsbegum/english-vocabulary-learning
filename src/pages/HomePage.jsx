@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react';
 import {
   Archive,
+  ArrowRight,
   BarChart2,
   BookOpen,
   Check,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import {
   DAILY_SUMMARY,
@@ -24,9 +27,26 @@ export default function HomePage({
   selectedLevel,
   onSelectLevel,
 }) {
+  const [pendingDestination, setPendingDestination] = useState(null);
+
   const selectedLevelInfo = LEVEL_OPTIONS.find(
     (level) => level.code === selectedLevel
   );
+
+  useEffect(() => {
+    if (!pendingDestination) {
+      return undefined;
+    }
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setPendingDestination(null);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingDestination]);
 
   const handleSelectLevel = (levelCode) => {
     onSelectLevel(levelCode);
@@ -34,6 +54,24 @@ export default function HomePage({
 
   const handleStartLearning = () => {
     onNavigate('lesson');
+  };
+
+  const handleOpenLevelChooser = (destination) => {
+    setPendingDestination(destination);
+  };
+
+  const handleCloseLevelChooser = () => {
+    setPendingDestination(null);
+  };
+
+  const handleConfirmLevel = (levelCode) => {
+    const destination = pendingDestination;
+    if (!destination) {
+      return;
+    }
+    onSelectLevel(levelCode);
+    setPendingDestination(null);
+    onNavigate(destination);
   };
 
   return (
@@ -65,7 +103,7 @@ export default function HomePage({
 
             <button
               type="button"
-              onClick={() => onNavigate('daily-practice')}
+              onClick={() => handleOpenLevelChooser('daily-practice')}
               className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-teal-700 bg-white px-5 py-2.5 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
               Start Practice
@@ -73,7 +111,7 @@ export default function HomePage({
 
             <button
               type="button"
-              onClick={() => onNavigate('exam')}
+              onClick={() => handleOpenLevelChooser('exam')}
               className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
               Take Exam
@@ -205,27 +243,178 @@ export default function HomePage({
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
           {LEARNING_TOOLS.map((tool) => {
             const IconComponent = TOOL_ICONS[tool.id];
+            const targetRoute =
+              tool.id === 'archive'
+                ? 'archive'
+                : tool.id === 'revision'
+                  ? 'revision'
+                  : null;
+
+            if (!targetRoute) {
+              return (
+                <article
+                  key={tool.id}
+                  className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-5 text-left"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500">
+                        <IconComponent className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <span className="text-xs font-medium text-slate-500">
+                        Coming soon
+                      </span>
+                    </div>
+
+                    <h3 className="mt-4 text-base font-semibold text-slate-900">
+                      {tool.title}
+                    </h3>
+
+                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                      {tool.description}
+                    </p>
+                  </div>
+                </article>
+              );
+            }
+
             return (
-              <article
+              <button
                 key={tool.id}
-                className="rounded-xl border border-slate-200 bg-white p-5"
+                type="button"
+                onClick={() => onNavigate(targetRoute)}
+                className="flex h-full cursor-pointer flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors duration-150 hover:border-teal-300 hover:bg-slate-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
               >
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
-                  <IconComponent className="h-5 w-5" aria-hidden="true" />
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
+                      <IconComponent className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-teal-700">
+                      <span>Open</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+
+                  <h3 className="mt-4 text-base font-semibold text-slate-900">
+                    {tool.title}
+                  </h3>
+
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    {tool.description}
+                  </p>
                 </div>
-
-                <h3 className="mt-4 text-base font-semibold text-slate-900">
-                  {tool.title}
-                </h3>
-
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                  {tool.description}
-                </p>
-              </article>
+              </button>
             );
           })}
         </div>
       </section>
+
+      {pendingDestination && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={handleCloseLevelChooser}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="level-chooser-title"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-lg sm:p-7"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="level-chooser-title"
+                  className="font-display text-2xl font-semibold tracking-tight text-slate-900"
+                >
+                  {pendingDestination === 'exam'
+                    ? 'Choose your level for the Exam'
+                    : 'Choose your level for Daily Practice'}
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                  {selectedLevelInfo
+                    ? `Your current level is ${selectedLevelInfo.code} (${selectedLevelInfo.label}). Select any level below to continue.`
+                    : 'Select one of the six CEFR levels below to get started.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseLevelChooser}
+                aria-label="Close level chooser"
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {LEVEL_OPTIONS.map((level) => {
+                const isSelected = selectedLevel === level.code;
+                return (
+                  <button
+                    key={level.code}
+                    type="button"
+                    onClick={() => handleConfirmLevel(level.code)}
+                    aria-pressed={isSelected}
+                    className={joinClasses(
+                      'flex cursor-pointer flex-col justify-between rounded-xl border p-4 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700',
+                      isSelected
+                        ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600'
+                        : 'border-slate-200 bg-white hover:border-teal-300 hover:bg-slate-50/80'
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span
+                        className={joinClasses(
+                          'font-display text-lg font-semibold tabular-nums',
+                          isSelected ? 'text-teal-900' : 'text-slate-900'
+                        )}
+                      >
+                        {level.code} &mdash; {level.label}
+                      </span>
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-800">
+                          <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Current</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <span className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                      {level.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={handleCloseLevelChooser}
+                className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+
+              {selectedLevelInfo && (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmLevel(selectedLevelInfo.code)}
+                  className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                >
+                  <span>
+                    Continue with {selectedLevelInfo.code}
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

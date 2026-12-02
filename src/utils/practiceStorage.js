@@ -1,10 +1,7 @@
 const PRACTICE_STORAGE_KEY = 'english_vocab_practice_progress_v1';
 const EXAM_HISTORY_STORAGE_KEY = 'english_vocab_exam_history_v1';
 
-const EMPTY_PROGRESS = {
-  assignedWordIds: [],
-  learnedWordIds: [],
-};
+const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
 
 function sanitizeIdList(value) {
   if (!Array.isArray(value)) {
@@ -29,32 +26,74 @@ function sanitizeIdList(value) {
   return result;
 }
 
+function sanitizeWordStatuses(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  const sanitized = {};
+  for (const [rawId, rawStatus] of Object.entries(value)) {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    const status =
+      typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : '';
+    if (!id || !VALID_WORD_STATUSES.has(status)) {
+      continue;
+    }
+    if (status !== 'learned') {
+      sanitized[id] = status;
+    }
+  }
+
+  return sanitized;
+}
+
 export function loadPracticeProgress() {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...EMPTY_PROGRESS };
+    return {
+      assignedWordIds: [],
+      learnedWordIds: [],
+      wordStatuses: {},
+    };
   }
 
   try {
     const raw = window.localStorage.getItem(PRACTICE_STORAGE_KEY);
     if (!raw || typeof raw !== 'string' || !raw.trim()) {
-      return { ...EMPTY_PROGRESS };
+      return {
+        assignedWordIds: [],
+        learnedWordIds: [],
+        wordStatuses: {},
+      };
     }
 
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ...EMPTY_PROGRESS };
+      return {
+        assignedWordIds: [],
+        learnedWordIds: [],
+        wordStatuses: {},
+      };
     }
 
     return {
       assignedWordIds: sanitizeIdList(parsed.assignedWordIds),
       learnedWordIds: sanitizeIdList(parsed.learnedWordIds),
+      wordStatuses: sanitizeWordStatuses(parsed.wordStatuses),
     };
   } catch {
-    return { ...EMPTY_PROGRESS };
+    return {
+      assignedWordIds: [],
+      learnedWordIds: [],
+      wordStatuses: {},
+    };
   }
 }
 
-export function savePracticeProgress({ assignedWordIds, learnedWordIds }) {
+export function savePracticeProgress({
+  assignedWordIds,
+  learnedWordIds,
+  wordStatuses = {},
+}) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
@@ -63,6 +102,7 @@ export function savePracticeProgress({ assignedWordIds, learnedWordIds }) {
     const payload = {
       assignedWordIds: sanitizeIdList(assignedWordIds),
       learnedWordIds: sanitizeIdList(learnedWordIds),
+      wordStatuses: sanitizeWordStatuses(wordStatuses),
     };
     window.localStorage.setItem(PRACTICE_STORAGE_KEY, JSON.stringify(payload));
   } catch {

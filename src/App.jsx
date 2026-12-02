@@ -31,6 +31,9 @@ export default function App() {
   const [learnedWordIds, setLearnedWordIds] = useState(
     initialProgress.learnedWordIds
   );
+  const [wordStatuses, setWordStatuses] = useState(
+    initialProgress.wordStatuses || {}
+  );
   const [examHistory, setExamHistory] = useState(() => loadExamHistory());
 
   useEffect(() => {
@@ -38,8 +41,8 @@ export default function App() {
   }, [currentPage]);
 
   useEffect(() => {
-    savePracticeProgress({ assignedWordIds, learnedWordIds });
-  }, [assignedWordIds, learnedWordIds]);
+    savePracticeProgress({ assignedWordIds, learnedWordIds, wordStatuses });
+  }, [assignedWordIds, learnedWordIds, wordStatuses]);
 
   useEffect(() => {
     saveExamHistory(examHistory);
@@ -80,6 +83,26 @@ export default function App() {
     setExamHistory((prev) => [attempt, ...prev]);
   };
 
+  const handleSetWordStatus = (wordId, nextStatus) => {
+    if (!wordId) {
+      return;
+    }
+    const normalized =
+      nextStatus === 'difficult' || nextStatus === 'mastered'
+        ? nextStatus
+        : 'learned';
+
+    setWordStatuses((prev) => {
+      const updated = { ...prev };
+      if (normalized === 'learned') {
+        delete updated[wordId];
+      } else {
+        updated[wordId] = normalized;
+      }
+      return updated;
+    });
+  };
+
   const renderPage = () => {
     switch (currentPage) {
       case 'exam':
@@ -116,8 +139,24 @@ export default function App() {
       case 'archive':
         return (
           <ArchivePage
+            key="archive"
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
+            wordStatuses={wordStatuses}
+            onSetWordStatus={handleSetWordStatus}
+            initialRevisionMode={false}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'revision':
+        return (
+          <ArchivePage
+            key="revision"
+            vocabularyList={vocabularyList}
+            learnedWordIds={learnedWordIds}
+            wordStatuses={wordStatuses}
+            onSetWordStatus={handleSetWordStatus}
+            initialRevisionMode={true}
             onNavigate={handleNavigate}
           />
         );
