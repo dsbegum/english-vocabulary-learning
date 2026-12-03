@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import MainLayout from './components/MainLayout.jsx';
 import HomePage from './pages/HomePage.jsx';
 import LevelSelectionPage from './pages/LevelSelectionPage.jsx';
@@ -13,7 +13,7 @@ import AboutPage from './pages/AboutPage.jsx';
 import SignInPage from './pages/SignInPage.jsx';
 import CreateAccountPage from './pages/CreateAccountPage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
-import { AuthProvider } from './context/AuthContext.jsx';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
 import {
@@ -24,7 +24,14 @@ import {
   savePracticeProgress,
 } from './utils/practiceStorage.js';
 
-export default function App() {
+function AppContent() {
+  const {
+    currentUser,
+    isAuthLoading,
+    userProfile,
+    saveSelectedLevel,
+  } = useAuth();
+
   const [currentPage, setCurrentPage] = useState(DEFAULT_PAGE);
   const [selectedLevel, setSelectedLevel] = useState(null);
   const [vocabularyList, setVocabularyList] = useState(initialVocabulary);
@@ -41,6 +48,9 @@ export default function App() {
   const [examHistory, setExamHistory] = useState(() => loadExamHistory());
   const [authStatusBanner, setAuthStatusBanner] = useState('');
 
+  const prevAuthUidRef = useRef(null);
+  const syncedProfileUidRef = useRef(null);
+
   useEffect(() => {
     document.title = getPageTitle(currentPage);
   }, [currentPage]);
@@ -53,12 +63,42 @@ export default function App() {
     saveExamHistory(examHistory);
   }, [examHistory]);
 
+  useEffect(() => {
+    if (isAuthLoading) {
+      return;
+    }
+
+    const activeUid = currentUser?.uid || null;
+    if (prevAuthUidRef.current !== activeUid) {
+      prevAuthUidRef.current = activeUid;
+      syncedProfileUidRef.current = null;
+      setSelectedLevel(null);
+    }
+
+    if (
+      activeUid &&
+      userProfile &&
+      userProfile.uid === activeUid &&
+      syncedProfileUidRef.current !== activeUid
+    ) {
+      syncedProfileUidRef.current = activeUid;
+      setSelectedLevel(userProfile.selectedLevel || null);
+    }
+  }, [isAuthLoading, currentUser, userProfile]);
+
   const handleNavigate = (pageId) => {
     if (pageId !== 'sign-in' && authStatusBanner) {
       setAuthStatusBanner('');
     }
     setCurrentPage(pageId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectLevel = (levelCode) => {
+    setSelectedLevel(levelCode);
+    if (currentUser?.uid) {
+      saveSelectedLevel(levelCode);
+    }
   };
 
   const handleAddVocabulary = (newEntry) => {
@@ -187,7 +227,7 @@ export default function App() {
           <LevelSelectionPage
             onNavigate={handleNavigate}
             selectedLevel={selectedLevel}
-            onSelectLevel={setSelectedLevel}
+            onSelectLevel={handleSelectLevel}
           />
         );
       case 'sign-in':
@@ -202,6 +242,7 @@ export default function App() {
       case 'account':
         return (
           <AccountPage
+            selectedLevel={selectedLevel}
             onNavigate={handleNavigate}
             onSignedOut={() => {
               setAuthStatusBanner('You have been signed out.');
@@ -217,17 +258,23 @@ export default function App() {
           <HomePage
             onNavigate={handleNavigate}
             selectedLevel={selectedLevel}
-            onSelectLevel={setSelectedLevel}
+            onSelectLevel={handleSelectLevel}
           />
         );
     }
   };
 
   return (
+    <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
+      {renderPage()}
+    </MainLayout>
+  );
+}
+
+export default function App() {
+  return (
     <AuthProvider>
-      <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
-        {renderPage()}
-      </MainLayout>
+      <AppContent />
     </AuthProvider>
   );
 }

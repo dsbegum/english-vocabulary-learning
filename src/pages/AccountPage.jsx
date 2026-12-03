@@ -2,16 +2,36 @@ import { useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   LogOut,
+  RefreshCw,
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { LEVEL_OPTIONS } from '../data/appConfig.js';
 
-export default function AccountPage({ onNavigate, onSignedOut }) {
-  const { currentUser, isAuthLoading, signOut } = useAuth();
+export default function AccountPage({
+  selectedLevel,
+  onNavigate,
+  onSignedOut,
+}) {
+  const {
+    currentUser,
+    isAuthLoading,
+    userProfile,
+    isProfileLoading,
+    profileError,
+    retryLoadProfile,
+    signOut,
+  } = useAuth();
   const [errorMessage, setErrorMessage] = useState('');
   const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const activeLevel = userProfile?.selectedLevel || selectedLevel || null;
+  const activeLevelInfo = LEVEL_OPTIONS.find(
+    (level) => level.code === activeLevel
+  );
 
   const handleSignOut = async () => {
     setErrorMessage('');
@@ -92,7 +112,7 @@ export default function AccountPage({ onNavigate, onSignedOut }) {
           Account
         </h1>
         <p className="text-base leading-relaxed text-slate-600 sm:text-lg">
-          Your Firebase Authentication status for this browser.
+          Your Firebase Authentication status and saved participant profile.
         </p>
       </section>
 
@@ -100,16 +120,28 @@ export default function AccountPage({ onNavigate, onSignedOut }) {
         aria-label="Signed-in account details"
         className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
       >
-        {errorMessage && (
+        {(errorMessage || profileError) && (
           <div
             role="alert"
-            className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900"
+            className="mb-5 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between"
           >
-            <AlertCircle
-              className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
-              aria-hidden="true"
-            />
-            <p>{errorMessage}</p>
+            <div className="flex items-start gap-3">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                aria-hidden="true"
+              />
+              <p>{errorMessage || profileError}</p>
+            </div>
+            {profileError && (
+              <button
+                type="button"
+                onClick={retryLoadProfile}
+                className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition-colors hover:bg-red-100 whitespace-nowrap"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -132,6 +164,40 @@ export default function AccountPage({ onNavigate, onSignedOut }) {
             </div>
           </div>
         </div>
+
+        <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2">
+          <div>
+            <dt className="text-xs font-semibold tracking-wide text-slate-500">
+              Saved CEFR level
+            </dt>
+            <dd className="mt-1 text-base font-semibold text-slate-900">
+              {isProfileLoading ? (
+                <span className="text-sm font-medium text-slate-500">
+                  Loading profile...
+                </span>
+              ) : activeLevelInfo ? (
+                <span className="text-teal-800">
+                  {activeLevelInfo.code} &mdash; {activeLevelInfo.label}
+                </span>
+              ) : (
+                <span className="text-sm font-medium text-slate-600">
+                  Not selected yet
+                </span>
+              )}
+            </dd>
+          </div>
+
+          <div className="flex items-end sm:justify-end">
+            <button
+              type="button"
+              onClick={() => onNavigate('levels')}
+              className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap"
+            >
+              <BookOpen className="h-4 w-4 text-teal-700" aria-hidden="true" />
+              <span>{activeLevelInfo ? 'Change Level' : 'Choose a Level'}</span>
+            </button>
+          </div>
+        </dl>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
           <div className="flex flex-wrap items-center gap-3">

@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   createAccountWithEmail,
   getAuthErrorMessage,
@@ -6,6 +13,11 @@ import {
   signOutUser,
   subscribeToAuthChanges,
 } from '../firebase/firebase.js';
+import {
+  loadOrCreateUserProfile,
+  normalizeSelectedLevel,
+  updateUserSelectedLevel,
+} from '../firebase/userProfile.js';
 
 const AuthContext = createContext(null);
 
@@ -13,14 +25,86 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
+  const [userProfile, setUserProfile] = useState(null);
+  const [isProfileLoading, setIsProfileLoading] = useState(false);
+  const [isSavingLevel, setIsSavingLevel] = useState(false);
+  const [profileError, setProfileError] = useState('');
+
+  const activeUidRef = useRef(null);
+  const loadedUidRef = useRef(null);
+
   useEffect(() => {
     const unsubscribe = subscribeToAuthChanges((user) => {
+      const nextUid = user?.uid || null;
+      if (activeUidRef.current !== nextUid) {
+        activeUidRef.current = nextUid;
+        loadedUidRef.current = null;
+        setUserProfile(null);
+        setProfileError('');
+        setIsSavingLevel(false);
+        setIsProfileLoading(Boolean(nextUid));
+      }
       setCurrentUser(user || null);
       setIsAuthLoading(false);
     });
 
     return () => unsubscribe();
   }, []);
+
+  const fetchProfileForUser = useCallback(async (user, { force = false } = {}) => {
+    if (!user?.uid) {
+      setUserProfile(null);
+      setIsProfileLoading(false);
+      setProfileError('');
+      return null;
+    }
+
+    const targetUid = user.uid;
+    if (!force && loadedUidRef.current === targetUid) {
+      return null;
+    }
+
+    setUserProfile(null);
+    setProfileError('');
+    setIsProfileLoading(true);
+
+    try {
+      const profile = await loadOrCreateUserProfile(user);
+      if (activeUidRef.current !== targetUid) {
+        return null;
+      }
+      loadedUidRef.current = targetUid;
+      setUserProfile(profile);
+      return profile;
+    } catch (error) {
+      if (activeUidRef.current === targetUid) {
+        setProfileError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load your participant profile.'
+        );
+      }
+      return null;
+    } finally {
+      if (activeUidRef.current === targetUid) {
+        setIsProfileLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthLoading) {
+      return;
+    }
+    if (!currentUser?.uid) {
+      setUserProfile(null);
+      setProfileError('');
+      setIsProfileLoading(false);
+      loadedUidRef.current = null;
+      return;
+    }
+    fetchProfileForUser(currentUser);
+  }, [isAuthLoading, currentUser, fetchProfileForUser]);
 
   const signIn = async (email, password) => {
     try {
@@ -52,6 +136,12 @@ export function AuthProvider({ children }) {
 
   const signOut = async () => {
     try {
+      activeUidRef.current = null;
+      loadedUidRef.current = null;
+      setUserProfile(null);
+      setProfileError('');
+      setIsProfileLoading(false);
+      setIsSavingLevel(false);
       await signOutUser();
     } catch (error) {
       throw new Error(
@@ -60,12 +150,67 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const saveSelectedLevel = useCallback(
+    async (level) => {
+      const validLevel = normalizeSelectedLevel(level);
+      if (!validLevel || !currentUser?.uid) {
+        return null;
+      }
+
+      const targetUid = currentUser.uid;
+      setIsSavingLevel(true);
+      setProfileError('');
+
+      try {
+        await updateUserSelectedLevel(currentUser, validLevel);
+        if (activeUidRef.current === targetUid) {
+          loadedUidRef.current = targetUid;
+          setUserProfile((prev) => ({
+            uid: targetUid,
+            email: prev?.email || currentUser.email || '',
+            selectedLevel: validLevel,
+            createdAt: prev?.createdAt || new Date(),
+            updatedAt: new Date(),
+          }));
+        }
+        return validLevel;
+      } catch (error) {
+        if (activeUidRef.current === targetUid) {
+          setProfileError(
+            error instanceof Error
+              ? error.message
+              : 'Could not save your selected level.'
+          );
+        }
+        return null;
+      } finally {
+        if (activeUidRef.current === targetUid) {
+          setIsSavingLevel(false);
+        }
+      }
+    },
+    [currentUser]
+  );
+
+  const retryLoadProfile = useCallback(() => {
+    if (!currentUser?.uid) {
+      return Promise.resolve(null);
+    }
+    return fetchProfileForUser(currentUser, { force: true });
+  }, [currentUser, fetchProfileForUser]);
+
   const value = {
     currentUser,
     isAuthLoading,
+    userProfile,
+    isProfileLoading,
+    isSavingLevel,
+    profileError,
     signIn,
     createAccount,
     signOut,
+    saveSelectedLevel,
+    retryLoadProfile,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

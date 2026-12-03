@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   ArrowRight,
   BarChart2,
@@ -8,6 +9,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext.jsx';
 import {
   DAILY_SUMMARY,
   HOME_WELCOME,
@@ -28,6 +30,7 @@ export default function HomePage({
   onSelectLevel,
 }) {
   const [pendingDestination, setPendingDestination] = useState(null);
+  const { currentUser, isProfileLoading, profileError } = useAuth();
 
   const selectedLevelInfo = LEVEL_OPTIONS.find(
     (level) => level.code === selectedLevel
@@ -168,9 +171,11 @@ export default function HomePage({
           </h2>
           <div className="flex flex-wrap items-center gap-4 text-sm">
             <span className="text-slate-500">
-              {selectedLevelInfo
-                ? `Selected: ${selectedLevelInfo.code} · ${selectedLevelInfo.label}`
-                : 'Select a level to preview'}
+              {currentUser && isProfileLoading
+                ? 'Loading saved level...'
+                : selectedLevelInfo
+                  ? `Selected: ${selectedLevelInfo.code} · ${selectedLevelInfo.label}`
+                  : 'Select a level to preview'}
             </span>
             <button
               type="button"
@@ -181,6 +186,19 @@ export default function HomePage({
             </button>
           </div>
         </div>
+
+        {currentUser && profileError && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+          >
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+              aria-hidden="true"
+            />
+            <p>{profileError}</p>
+          </div>
+        )}
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 sm:gap-4">
           {LEVEL_OPTIONS.map((level) => {

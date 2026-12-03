@@ -1,4 +1,5 @@
-import { ArrowLeft, Check } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check } from 'lucide-react';
+import { useAuth } from '../context/AuthContext.jsx';
 import { LEVEL_OPTIONS, LEVEL_PAGE_INFO } from '../data/appConfig.js';
 import { joinClasses } from '../utils/navigation.js';
 
@@ -7,6 +8,13 @@ export default function LevelSelectionPage({
   selectedLevel,
   onSelectLevel,
 }) {
+  const {
+    currentUser,
+    isProfileLoading,
+    isSavingLevel,
+    profileError,
+  } = useAuth();
+
   const selectedLevelInfo = LEVEL_OPTIONS.find(
     (level) => level.code === selectedLevel
   );
@@ -26,6 +34,19 @@ export default function LevelSelectionPage({
         </p>
       </section>
 
+      {currentUser && profileError && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900"
+        >
+          <AlertCircle
+            className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+            aria-hidden="true"
+          />
+          <p>{profileError}</p>
+        </div>
+      )}
+
       {selectedLevelInfo && (
         <div
           role="status"
@@ -41,7 +62,15 @@ export default function LevelSelectionPage({
             <span className="font-semibold">
               {selectedLevelInfo.code} — {selectedLevelInfo.label}
             </span>
-            . You can choose another level anytime or return to the home dashboard.
+            {currentUser
+              ? isSavingLevel
+                ? ' (saving to your profile...)'
+                : isProfileLoading
+                  ? ' (loading profile...)'
+                  : !profileError
+                    ? ' — saved to your participant profile.'
+                    : '.'
+              : '. You can choose another level anytime or return to the home dashboard.'}
           </p>
         </div>
       )}
