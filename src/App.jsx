@@ -10,6 +10,10 @@ import ExpressionsPage from './pages/ExpressionsPage.jsx';
 import AddVocabularyPage from './pages/AddVocabularyPage.jsx';
 import ArchivePage from './pages/ArchivePage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
+import SignInPage from './pages/SignInPage.jsx';
+import CreateAccountPage from './pages/CreateAccountPage.jsx';
+import AccountPage from './pages/AccountPage.jsx';
+import { AuthProvider } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
 import {
@@ -35,6 +39,7 @@ export default function App() {
     initialProgress.wordStatuses || {}
   );
   const [examHistory, setExamHistory] = useState(() => loadExamHistory());
+  const [authStatusBanner, setAuthStatusBanner] = useState('');
 
   useEffect(() => {
     document.title = getPageTitle(currentPage);
@@ -49,6 +54,9 @@ export default function App() {
   }, [examHistory]);
 
   const handleNavigate = (pageId) => {
+    if (pageId !== 'sign-in' && authStatusBanner) {
+      setAuthStatusBanner('');
+    }
     setCurrentPage(pageId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -182,6 +190,25 @@ export default function App() {
             onSelectLevel={setSelectedLevel}
           />
         );
+      case 'sign-in':
+        return (
+          <SignInPage
+            onNavigate={handleNavigate}
+            statusBanner={authStatusBanner}
+          />
+        );
+      case 'create-account':
+        return <CreateAccountPage onNavigate={handleNavigate} />;
+      case 'account':
+        return (
+          <AccountPage
+            onNavigate={handleNavigate}
+            onSignedOut={() => {
+              setAuthStatusBanner('You have been signed out.');
+              handleNavigate('sign-in');
+            }}
+          />
+        );
       case 'about':
         return <AboutPage onNavigate={handleNavigate} />;
       case 'home':
@@ -197,8 +224,10 @@ export default function App() {
   };
 
   return (
-    <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
-      {renderPage()}
-    </MainLayout>
+    <AuthProvider>
+      <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
+        {renderPage()}
+      </MainLayout>
+    </AuthProvider>
   );
 }
