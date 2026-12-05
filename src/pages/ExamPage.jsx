@@ -55,6 +55,7 @@ function getEncouragingMessage(scorePercentage) {
 }
 
 export default function ExamPage({
+  storageUid = null,
   selectedLevel,
   vocabularyList,
   practiceSessions = [],
@@ -63,7 +64,7 @@ export default function ExamPage({
   onSaveExamAttempt,
   onNavigate,
 }) {
-  const [initialSavedExam] = useState(() => loadActiveExamProgress());
+  const [initialSavedExam] = useState(() => loadActiveExamProgress(storageUid));
   const [lockedSessionId, setLockedSessionId] = useState(() => {
     if (pendingExamSession?.id) {
       return pendingExamSession.id;
@@ -73,10 +74,18 @@ export default function ExamPage({
     }
     return null;
   });
+  const prevPendingSessionIdRef = useRef(pendingExamSession?.id || null);
 
   useEffect(() => {
-    if (pendingExamSession?.id && pendingExamSession.id !== lockedSessionId) {
-      setLockedSessionId(pendingExamSession.id);
+    const nextPendingId = pendingExamSession?.id || null;
+    const prevPendingId = prevPendingSessionIdRef.current;
+    prevPendingSessionIdRef.current = nextPendingId;
+
+    if (
+      nextPendingId &&
+      (nextPendingId !== prevPendingId || !lockedSessionId)
+    ) {
+      setLockedSessionId(nextPendingId);
     }
   }, [pendingExamSession, lockedSessionId]);
 
@@ -179,6 +188,7 @@ export default function ExamPage({
     `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`
   );
   const usedSavedExamRef = useRef(didMatchSavedExam);
+  const hasSubmittedAttemptRef = useRef(false);
 
   useEffect(() => {
     const nextContext = `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`;
@@ -205,6 +215,7 @@ export default function ExamPage({
             effectiveLevel
           )
         : [];
+    hasSubmittedAttemptRef.current = false;
     setQuestions(nextQuestions);
     setCurrentIndex(0);
     setSelectedChoiceId(null);
@@ -224,16 +235,19 @@ export default function ExamPage({
     if (isFinished || !effectiveLevel || questions.length === 0) {
       return;
     }
-    saveActiveExamProgress({
-      practiceSessionId: targetSessionId,
-      level: effectiveLevel,
-      questions,
-      currentIndex,
-      selectedChoiceId,
-      isSubmitted,
-      submittedAnswers,
-      submittedChoices,
-    });
+    saveActiveExamProgress(
+      {
+        practiceSessionId: targetSessionId,
+        level: effectiveLevel,
+        questions,
+        currentIndex,
+        selectedChoiceId,
+        isSubmitted,
+        submittedAnswers,
+        submittedChoices,
+      },
+      storageUid
+    );
   }, [
     isFinished,
     targetSessionId,
@@ -244,6 +258,7 @@ export default function ExamPage({
     isSubmitted,
     submittedAnswers,
     submittedChoices,
+    storageUid,
   ]);
 
   const sessionNumber = useMemo(() => {
@@ -306,6 +321,11 @@ export default function ExamPage({
     }
 
     if (isLastQuestion) {
+      if (hasSubmittedAttemptRef.current) {
+        return;
+      }
+      hasSubmittedAttemptRef.current = true;
+
       if (onSaveExamAttempt && effectiveLevel && questions.length > 0) {
         const timestamp = Date.now();
         const levelSlug = effectiveLevel.toLowerCase();
@@ -348,7 +368,7 @@ export default function ExamPage({
         });
       }
 
-      clearActiveExamProgress();
+      clearActiveExamProgress(storageUid);
       setIsFinished(true);
       setSelectedChoiceId(null);
       setIsSubmitted(false);
@@ -377,8 +397,9 @@ export default function ExamPage({
         ? getDailyPracticeVocabulary(nextLevel, vocabularyList, EXAM_LIMIT)
         : [];
 
-    clearActiveExamProgress();
+    clearActiveExamProgress(storageUid);
     usedSavedExamRef.current = false;
+    hasSubmittedAttemptRef.current = false;
     if (nextSessionId && nextSessionId !== lockedSessionId) {
       setLockedSessionId(nextSessionId);
       prevExamContextRef.current = `${nextSessionId}::${nextLevel || 'none'}`;
@@ -396,7 +417,9 @@ export default function ExamPage({
     setSubmittedAnswers({});
     setSubmittedChoices({});
     setIsFinished(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   return (

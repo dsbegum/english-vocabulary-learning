@@ -6,6 +6,11 @@ const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
 const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
 const VALID_SESSION_STATUSES = new Set(['in_progress', 'completed']);
 
+export function getScopedStorageKey(baseKey, uid = null) {
+  const normalizedUid = typeof uid === 'string' ? uid.trim() : '';
+  return normalizedUid ? `${baseKey}::user::${normalizedUid}` : baseKey;
+}
+
 function sanitizeIdList(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -150,7 +155,7 @@ export function getAllAssignedWordIds({
   ]);
 }
 
-export function loadPracticeProgress() {
+export function loadPracticeProgress(uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return {
       assignedWordIds: [],
@@ -161,7 +166,8 @@ export function loadPracticeProgress() {
   }
 
   try {
-    const raw = window.localStorage.getItem(PRACTICE_STORAGE_KEY);
+    const storageKey = getScopedStorageKey(PRACTICE_STORAGE_KEY, uid);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw || typeof raw !== 'string' || !raw.trim()) {
       return {
         assignedWordIds: [],
@@ -197,24 +203,28 @@ export function loadPracticeProgress() {
   }
 }
 
-export function savePracticeProgress({
-  assignedWordIds,
-  learnedWordIds,
-  wordStatuses = {},
-  practiceSessions = [],
-}) {
+export function savePracticeProgress(
+  {
+    assignedWordIds,
+    learnedWordIds,
+    wordStatuses = {},
+    practiceSessions = [],
+  },
+  uid = null
+) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
 
   try {
+    const storageKey = getScopedStorageKey(PRACTICE_STORAGE_KEY, uid);
     const payload = {
       assignedWordIds: sanitizeIdList(assignedWordIds),
       learnedWordIds: sanitizeIdList(learnedWordIds),
       wordStatuses: sanitizeWordStatuses(wordStatuses),
       practiceSessions: sanitizePracticeSessions(practiceSessions),
     };
-    window.localStorage.setItem(PRACTICE_STORAGE_KEY, JSON.stringify(payload));
+    window.localStorage.setItem(storageKey, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or privacy-mode errors safely.
   }
@@ -358,13 +368,14 @@ function sanitizeExamAttempt(attempt) {
   };
 }
 
-export function loadExamHistory() {
+export function loadExamHistory(uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return [];
   }
 
   try {
-    const raw = window.localStorage.getItem(EXAM_HISTORY_STORAGE_KEY);
+    const storageKey = getScopedStorageKey(EXAM_HISTORY_STORAGE_KEY, uid);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw || typeof raw !== 'string' || !raw.trim()) {
       return [];
     }
@@ -392,16 +403,17 @@ export function loadExamHistory() {
   }
 }
 
-export function saveExamHistory(attempts) {
+export function saveExamHistory(attempts, uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
 
   try {
+    const storageKey = getScopedStorageKey(EXAM_HISTORY_STORAGE_KEY, uid);
     const list = Array.isArray(attempts)
       ? attempts.map(sanitizeExamAttempt).filter(Boolean)
       : [];
-    window.localStorage.setItem(EXAM_HISTORY_STORAGE_KEY, JSON.stringify(list));
+    window.localStorage.setItem(storageKey, JSON.stringify(list));
   } catch {
     // Ignore storage quota or privacy-mode errors safely.
   }
@@ -435,13 +447,14 @@ function sanitizeActiveExamQuestion(question) {
   return { id, word, level, correctChoiceId, choices };
 }
 
-export function loadActiveExamProgress() {
+export function loadActiveExamProgress(uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return null;
   }
 
   try {
-    const raw = window.localStorage.getItem(ACTIVE_EXAM_STORAGE_KEY);
+    const storageKey = getScopedStorageKey(ACTIVE_EXAM_STORAGE_KEY, uid);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw || typeof raw !== 'string' || !raw.trim()) {
       return null;
     }
@@ -516,29 +529,36 @@ export function loadActiveExamProgress() {
   }
 }
 
-export function saveActiveExamProgress(state) {
+export function saveActiveExamProgress(state, uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
 
   try {
-    if (!state || !state.level || !Array.isArray(state.questions) || state.questions.length === 0) {
-      window.localStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+    const storageKey = getScopedStorageKey(ACTIVE_EXAM_STORAGE_KEY, uid);
+    if (
+      !state ||
+      !state.level ||
+      !Array.isArray(state.questions) ||
+      state.questions.length === 0
+    ) {
+      window.localStorage.removeItem(storageKey);
       return;
     }
-    window.localStorage.setItem(ACTIVE_EXAM_STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
     // Ignore storage errors safely.
   }
 }
 
-export function clearActiveExamProgress() {
+export function clearActiveExamProgress(uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
 
   try {
-    window.localStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+    const storageKey = getScopedStorageKey(ACTIVE_EXAM_STORAGE_KEY, uid);
+    window.localStorage.removeItem(storageKey);
   } catch {
     // Ignore storage errors safely.
   }

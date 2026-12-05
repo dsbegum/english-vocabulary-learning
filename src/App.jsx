@@ -39,6 +39,9 @@ function AppContent() {
     saveSelectedLevel,
   } = useAuth();
 
+  const activeUid = currentUser?.uid || null;
+  const activeScope = isAuthLoading ? null : activeUid || 'guest';
+
   const [initialTabState] = useState(() => loadTabNavigationState());
   const [currentPage, setCurrentPage] = useState(
     () => initialTabState.page || DEFAULT_PAGE
@@ -47,20 +50,12 @@ function AppContent() {
     initialTabState.uid === null ? initialTabState.level : null
   );
   const [vocabularyList, setVocabularyList] = useState(initialVocabulary);
-  const [initialProgress] = useState(() => loadPracticeProgress());
-  const [assignedWordIds, setAssignedWordIds] = useState(
-    initialProgress.assignedWordIds
-  );
-  const [learnedWordIds, setLearnedWordIds] = useState(
-    initialProgress.learnedWordIds
-  );
-  const [wordStatuses, setWordStatuses] = useState(
-    initialProgress.wordStatuses || {}
-  );
-  const [practiceSessions, setPracticeSessions] = useState(
-    initialProgress.practiceSessions || []
-  );
-  const [examHistory, setExamHistory] = useState(() => loadExamHistory());
+  const [assignedWordIds, setAssignedWordIds] = useState([]);
+  const [learnedWordIds, setLearnedWordIds] = useState([]);
+  const [wordStatuses, setWordStatuses] = useState({});
+  const [practiceSessions, setPracticeSessions] = useState([]);
+  const [examHistory, setExamHistory] = useState([]);
+  const [hydratedScope, setHydratedScope] = useState(null);
   const [authStatusBanner, setAuthStatusBanner] = useState('');
 
   const prevAuthUidRef = useRef(null);
@@ -71,15 +66,18 @@ function AppContent() {
   examHistoryRef.current = examHistory;
   const isCreatingSessionRef = useRef(false);
 
-  const isSessionExamSubmitted = useCallback((session, history = examHistoryRef.current) => {
-    if (!session || session.status !== 'completed') {
-      return false;
-    }
-    if (session.examSubmitted) {
-      return true;
-    }
-    return history.some((attempt) => attempt.practiceSessionId === session.id);
-  }, []);
+  const isSessionExamSubmitted = useCallback(
+    (session, history = examHistoryRef.current) => {
+      if (!session || session.status !== 'completed') {
+        return false;
+      }
+      if (session.examSubmitted) {
+        return true;
+      }
+      return history.some((attempt) => attempt.practiceSessionId === session.id);
+    },
+    []
+  );
 
   const pendingExamSession = useMemo(() => {
     const pending = practiceSessions.filter(
@@ -95,24 +93,67 @@ function AppContent() {
   }, [currentPage]);
 
   useEffect(() => {
-    savePracticeProgress({
-      assignedWordIds,
-      learnedWordIds,
-      wordStatuses,
-      practiceSessions,
-    });
-  }, [assignedWordIds, learnedWordIds, wordStatuses, practiceSessions]);
+    if (isAuthLoading || !activeScope || hydratedScope === activeScope) {
+      return;
+    }
+
+    const nextProgress = loadPracticeProgress(activeUid);
+    const nextHistory = loadExamHistory(activeUid);
+    const nextSessions = nextProgress.practiceSessions || [];
+
+    practiceSessionsRef.current = nextSessions;
+    examHistoryRef.current = nextHistory;
+    isCreatingSessionRef.current = false;
+
+    setAssignedWordIds(nextProgress.assignedWordIds);
+    setLearnedWordIds(nextProgress.learnedWordIds);
+    setWordStatuses(nextProgress.wordStatuses || {});
+    setPracticeSessions(nextSessions);
+    setExamHistory(nextHistory);
+
+    if (hydratedScope !== null) {
+      setVocabularyList(initialVocabulary);
+    }
+
+    setHydratedScope(activeScope);
+  }, [isAuthLoading, activeScope, activeUid, hydratedScope]);
 
   useEffect(() => {
-    saveExamHistory(examHistory);
-  }, [examHistory]);
+    if (isAuthLoading || !activeScope || hydratedScope !== activeScope) {
+      return;
+    }
+    savePracticeProgress(
+      {
+        assignedWordIds,
+        learnedWordIds,
+        wordStatuses,
+        practiceSessions,
+      },
+      activeUid
+    );
+  }, [
+    isAuthLoading,
+    activeScope,
+    activeUid,
+    hydratedScope,
+    assignedWordIds,
+    learnedWordIds,
+    wordStatuses,
+    practiceSessions,
+  ]);
+
+  useEffect(() => {
+    if (isAuthLoading || !activeScope || hydratedScope !== activeScope) {
+      return;
+    }
+    saveExamHistory(examHistory, activeUid);
+  }, [isAuthLoading, activeScope, activeUid, hydratedScope, examHistory]);
 
   useEffect(() => {
     if (isAuthLoading) {
       return;
     }
 
-    const activeUid = currentUser?.uid || null;
     if (prevAuthUidRef.current !== activeUid) {
       prevAuthUidRef.current = activeUid;
       syncedProfileUidRef.current = null;
@@ -138,18 +179,18 @@ function AppContent() {
         setSelectedLevel(userProfile.selectedLevel);
       }
     }
-  }, [isAuthLoading, currentUser, userProfile, initialTabState]);
+  }, [isAuthLoading, activeUid, userProfile, initialTabState]);
 
   useEffect(() => {
-    if (isAuthLoading) {
+    if (isAuthLoading || !activeScope || hydratedScope !== activeScope) {
       return;
     }
     saveTabNavigationState({
       page: currentPage,
       level: selectedLevel,
-      uid: currentUser?.uid || null,
+      uid: activeUid,
     });
-  }, [isAuthLoading, currentPage, selectedLevel, currentUser]);
+  }, [isAuthLoading, activeScope, hydratedScope, currentPage, selectedLevel, activeUid]);
 
   const handleNavigate = (pageId) => {
     if (pageId !== 'sign-in' && authStatusBanner) {
@@ -379,11 +420,53 @@ function AppContent() {
     });
   };
 
+  const isWorkspaceHydrated =
+    !isAuthLoading && Boolean(activeScope) && hydratedScope === activeScope;
+
   const renderPage = () => {
+    switch (currentPage) {
+      case 'sign-in':
+        return (
+          <SignInPage
+            onNavigate={handleNavigate}
+            statusBanner={authStatusBanner}
+          />
+        );
+      case 'create-account':
+        return <CreateAccountPage onNavigate={handleNavigate} />;
+      case 'account':
+        return (
+          <AccountPage
+            selectedLevel={selectedLevel}
+            onNavigate={handleNavigate}
+            onSignedOut={() => {
+              setAuthStatusBanner('You have been signed out.');
+              handleNavigate('sign-in');
+            }}
+          />
+        );
+      case 'about':
+        return <AboutPage onNavigate={handleNavigate} />;
+      default:
+        break;
+    }
+
+    if (!isWorkspaceHydrated) {
+      return (
+        <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 text-center sm:p-8">
+          <p className="text-sm font-medium text-slate-600">
+            Loading your learning workspace...
+          </p>
+        </div>
+      );
+    }
+
     switch (currentPage) {
       case 'exam':
         return (
           <ExamPage
+            key={`exam-${activeScope}`}
+            storageUid={activeUid}
             selectedLevel={selectedLevel}
             vocabularyList={vocabularyList}
             practiceSessions={practiceSessions}
@@ -396,6 +479,7 @@ function AppContent() {
       case 'daily-practice':
         return (
           <DailyPracticePage
+            key={`daily-practice-${activeScope}`}
             selectedLevel={selectedLevel}
             vocabularyList={vocabularyList}
             assignedWordIds={assignedWordIds}
@@ -422,7 +506,7 @@ function AppContent() {
       case 'archive':
         return (
           <ArchivePage
-            key="archive"
+            key={`archive-${activeScope}`}
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
@@ -434,7 +518,7 @@ function AppContent() {
       case 'revision':
         return (
           <ArchivePage
-            key="revision"
+            key={`revision-${activeScope}`}
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
@@ -465,28 +549,6 @@ function AppContent() {
             onSelectLevel={handleSelectLevel}
           />
         );
-      case 'sign-in':
-        return (
-          <SignInPage
-            onNavigate={handleNavigate}
-            statusBanner={authStatusBanner}
-          />
-        );
-      case 'create-account':
-        return <CreateAccountPage onNavigate={handleNavigate} />;
-      case 'account':
-        return (
-          <AccountPage
-            selectedLevel={selectedLevel}
-            onNavigate={handleNavigate}
-            onSignedOut={() => {
-              setAuthStatusBanner('You have been signed out.');
-              handleNavigate('sign-in');
-            }}
-          />
-        );
-      case 'about':
-        return <AboutPage onNavigate={handleNavigate} />;
       case 'home':
       default:
         return (
