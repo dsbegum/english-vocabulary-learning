@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -6,19 +6,18 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Eye,
   EyeOff,
   Info,
-  Pause,
   Play,
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
 import { LEVEL_OPTIONS } from '../data/appConfig.js';
 import VocabularyDetailsList from '../components/VocabularyDetailsList.jsx';
+import { getAllAssignedWordIds } from '../utils/practiceStorage.js';
 import {
-  getDailyPracticeVocabulary,
+  getEligiblePracticeVocabulary,
   getReviewVocabulary,
   getVocabularyByLevel,
 } from '../utils/vocabularyUtils.js';
@@ -26,162 +25,255 @@ import { joinClasses } from '../utils/navigation.js';
 
 const DAILY_LIMIT = 5;
 const REVIEW_LIMIT = 5;
-const SESSION_DURATION_SECONDS = 10 * 60;
-
-function formatSessionTime(totalSeconds) {
-  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
-  const minutes = Math.floor(safeSeconds / 60);
-  const seconds = safeSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
 
 export default function DailyPracticePage({
   selectedLevel,
   vocabularyList,
   assignedWordIds = [],
   learnedWordIds = [],
+  practiceSessions = [],
+  pendingExamSession = null,
+  onStartPracticeSession,
+  onUpdateSessionIndex,
   onToggleLearnedWord,
   onCompleteSession,
+  onOpenPendingExam,
   onNavigate,
 }) {
   const levelInfo = LEVEL_OPTIONS.find((item) => item.code === selectedLevel);
   const prevLevelRef = useRef(selectedLevel);
+  const startClickLockRef = useRef(false);
 
-  const [sessionWordIds, setSessionWordIds] = useState(() =>
-    selectedLevel
-      ? getDailyPracticeVocabulary(
-          selectedLevel,
-          vocabularyList,
-          DAILY_LIMIT,
-          assignedWordIds
-        ).map((word) => word.id)
-      : []
-  );
-
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [completedSessionId, setCompletedSessionId] = useState(null);
+  const [isReviewingCompleted, setIsReviewingCompleted] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState(0);
   const [isRevealed, setIsRevealed] = useState(false);
-  const [isCompleted, setIsCompleted] = useState(false);
-
-  const [remainingSeconds, setRemainingSeconds] = useState(
-    SESSION_DURATION_SECONDS
-  );
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
-  const [hasStartedTimer, setHasStartedTimer] = useState(false);
 
   useEffect(() => {
     if (prevLevelRef.current === selectedLevel) {
       return;
     }
     prevLevelRef.current = selectedLevel;
-
-    const nextWords = selectedLevel
-      ? getDailyPracticeVocabulary(
-          selectedLevel,
-          vocabularyList,
-          DAILY_LIMIT,
-          assignedWordIds
-        )
-      : [];
-    setSessionWordIds(nextWords.map((word) => word.id));
-    setCurrentIndex(0);
+    setCompletedSessionId(null);
+    setIsReviewingCompleted(false);
+    setReviewIndex(0);
     setIsRevealed(false);
-    setIsCompleted(false);
-    setRemainingSeconds(SESSION_DURATION_SECONDS);
-    setIsTimerRunning(false);
-    setHasStartedTimer(false);
-  }, [selectedLevel, vocabularyList, assignedWordIds]);
+  }, [selectedLevel]);
 
-  const sessionWords = sessionWordIds
-    .map((id) => vocabularyList.find((item) => item.id === id))
-    .filter(Boolean);
-  const hasSessionWords = Boolean(selectedLevel && sessionWords.length > 0);
+  const activeInProgressSession = useMemo(() => {
+    if (!selectedLevel) {
+      return null;
+    }
+    return (
+      practiceSessions.find(
+        (session) =>
+          session.level === selectedLevel &&
+          session.status === 'in_progress' &&
+          session.wordIds.some((id) =>
+            vocabularyList.some((entry) => entry.id === id)
+          )
+      ) || null
+    );
+  }, [practiceSessions, selectedLevel, vocabularyList]);
+
+  const completedSession = useMemo(() => {
+    if (!completedSessionId || !selectedLevel) {
+      return null;
+    }
+    return (
+      practiceSessions.find(
+        (session) =>
+          session.id === completedSessionId &&
+          session.level === selectedLevel &&
+          session.status === 'completed'
+      ) || null
+    );
+  }, [practiceSessions, completedSessionId, selectedLevel]);
+
+  const excludedWordIds = useMemo(
+    () =>
+      getAllAssignedWordIds({
+        assignedWordIds,
+        learnedWordIds,
+        practiceSessions,
+      }),
+    [assignedWordIds, learnedWordIds, practiceSessions]
+  );
+
+  const eligibleWords = useMemo(() => {
+    if (!selectedLevel) {
+      return [];
+    }
+    return getEligiblePracticeVocabulary(
+      selectedLevel,
+      vocabularyList,
+      excludedWordIds
+    );
+  }, [selectedLevel, vocabularyList, excludedWordIds]);
+
+  const completedSessionsForLevelCount = useMemo(() => {
+    if (!selectedLevel) {
+      return 0;
+    }
+    return practiceSessions.filter(
+      (session) =>
+        session.level === selectedLevel && session.status === 'completed'
+    ).length;
+  }, [practiceSessions, selectedLevel]);
+
+  useEffect(() => {
+    if (
+      !selectedLevel ||
+      pendingExamSession ||
+      activeInProgressSession ||
+      completedSessionId
+    ) {
+      return;
+    }
+
+    if (eligibleWords.length >= DAILY_LIMIT) {
+      onStartPracticeSession?.(selectedLevel);
+    }
+  }, [
+    selectedLevel,
+    pendingExamSession,
+    activeInProgressSession,
+    completedSessionId,
+    eligibleWords.length,
+    onStartPracticeSession,
+  ]);
+
+  const effectiveCompletedSession =
+    completedSession ||
+    (pendingExamSession && !activeInProgressSession ? pendingExamSession : null);
+  const isLockedByPendingExam = Boolean(pendingExamSession);
+  const isShowingCompletion = Boolean(
+    effectiveCompletedSession && !isReviewingCompleted
+  );
+  const displayedSession =
+    isReviewingCompleted && effectiveCompletedSession
+      ? effectiveCompletedSession
+      : activeInProgressSession;
+
+  const sessionWords = useMemo(() => {
+    if (!displayedSession) {
+      return [];
+    }
+    return displayedSession.wordIds
+      .map((id) => vocabularyList.find((item) => item.id === id))
+      .filter(Boolean);
+  }, [displayedSession, vocabularyList]);
+
+  const completionWords = useMemo(() => {
+    if (!effectiveCompletedSession) {
+      return [];
+    }
+    return effectiveCompletedSession.wordIds
+      .map((id) => vocabularyList.find((item) => item.id === id))
+      .filter(Boolean);
+  }, [effectiveCompletedSession, vocabularyList]);
+
+  const activeWordIdsForReviewExclusion = useMemo(() => {
+    if (displayedSession) {
+      return displayedSession.wordIds;
+    }
+    if (effectiveCompletedSession) {
+      return effectiveCompletedSession.wordIds;
+    }
+    return [];
+  }, [displayedSession, effectiveCompletedSession]);
+
+  const hasSessionWords = Boolean(
+    (selectedLevel || effectiveCompletedSession) &&
+      (sessionWords.length > 0 ||
+        (isShowingCompletion && completionWords.length > 0))
+  );
+  const progressWords = isShowingCompletion ? completionWords : sessionWords;
   const totalLevelWordsCount = selectedLevel
     ? getVocabularyByLevel(selectedLevel, vocabularyList).length
     : 0;
-  const remainingUnassignedWords = selectedLevel
-    ? getDailyPracticeVocabulary(
-        selectedLevel,
-        vocabularyList,
-        DAILY_LIMIT,
-        assignedWordIds
-      )
-    : [];
-  const hasRemainingUnassignedWords = remainingUnassignedWords.length > 0;
+
   const reviewWords = selectedLevel
     ? getReviewVocabulary({
         entries: vocabularyList,
         learnedIds: learnedWordIds,
-        excludeIds: sessionWordIds,
+        excludeIds: activeWordIdsForReviewExclusion,
         preferredLevel: selectedLevel,
         limit: REVIEW_LIMIT,
       })
     : [];
 
-  useEffect(() => {
-    if (!hasSessionWords || !isTimerRunning) {
-      return undefined;
-    }
-
-    const intervalId = window.setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          setIsTimerRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(intervalId);
-  }, [hasSessionWords, isTimerRunning]);
-
+  const rawIndex = isReviewingCompleted
+    ? reviewIndex
+    : displayedSession?.currentIndex || 0;
   const safeIndex =
     sessionWords.length > 0
-      ? Math.min(currentIndex, sessionWords.length - 1)
+      ? Math.min(rawIndex, sessionWords.length - 1)
       : 0;
   const currentWord = sessionWords[safeIndex] || null;
   const isFirstWord = safeIndex === 0;
   const isLastWord = safeIndex >= sessionWords.length - 1;
-  const isTimerFinished = remainingSeconds === 0;
   const isCurrentWordLearned = Boolean(
     currentWord && learnedWordIds.includes(currentWord.id)
   );
 
-  const handleStartOrResumeTimer = () => {
-    if (!hasSessionWords || isTimerFinished) {
+  const completionLevelCode = effectiveCompletedSession?.level || selectedLevel;
+  const completionLevelInfo = LEVEL_OPTIONS.find(
+    (item) => item.code === completionLevelCode
+  );
+  const completedSessionsForCompletionLevelCount = useMemo(() => {
+    if (!completionLevelCode) {
+      return 0;
+    }
+    return practiceSessions.filter(
+      (session) =>
+        session.level === completionLevelCode && session.status === 'completed'
+    ).length;
+  }, [practiceSessions, completionLevelCode]);
+
+  const currentSessionNumber = useMemo(() => {
+    const targetSession = displayedSession || effectiveCompletedSession;
+    if (!targetSession) {
+      return completedSessionsForLevelCount + 1;
+    }
+    const levelSessions = practiceSessions.filter(
+      (session) => session.level === targetSession.level
+    );
+    const position = levelSessions.findIndex((s) => s.id === targetSession.id);
+    return position >= 0 ? position + 1 : completedSessionsForLevelCount + 1;
+  }, [
+    displayedSession,
+    effectiveCompletedSession,
+    practiceSessions,
+    completedSessionsForLevelCount,
+  ]);
+
+  const handleStartNewSession = ({ allowPartial = false } = {}) => {
+    if (!selectedLevel || pendingExamSession || startClickLockRef.current) {
       return;
     }
-    setHasStartedTimer(true);
-    setIsTimerRunning(true);
-  };
-
-  const handlePauseTimer = () => {
-    setIsTimerRunning(false);
-  };
-
-  const handleStartNewSession = () => {
-    const nextWords = selectedLevel
-      ? getDailyPracticeVocabulary(
-          selectedLevel,
-          vocabularyList,
-          DAILY_LIMIT,
-          assignedWordIds
-        )
-      : [];
-    setSessionWordIds(nextWords.map((word) => word.id));
-    setCurrentIndex(0);
+    startClickLockRef.current = true;
+    setCompletedSessionId(null);
+    setIsReviewingCompleted(false);
+    setReviewIndex(0);
     setIsRevealed(false);
-    setIsCompleted(false);
-    setRemainingSeconds(SESSION_DURATION_SECONDS);
-    setIsTimerRunning(false);
-    setHasStartedTimer(false);
+    onStartPracticeSession?.(selectedLevel, { allowPartial });
+    window.setTimeout(() => {
+      startClickLockRef.current = false;
+    }, 150);
   };
 
   const handlePrevious = () => {
-    if (!isFirstWord) {
-      setCurrentIndex((prev) => Math.max(0, prev - 1));
-      setIsRevealed(false);
+    if (isFirstWord) {
+      return;
     }
+    const prevIndex = Math.max(0, safeIndex - 1);
+    if (isReviewingCompleted) {
+      setReviewIndex(prevIndex);
+    } else if (activeInProgressSession) {
+      onUpdateSessionIndex?.(activeInProgressSession.id, prevIndex);
+    }
+    setIsRevealed(false);
   };
 
   const handleNext = () => {
@@ -190,22 +282,38 @@ export default function DailyPracticePage({
     }
 
     if (isLastWord) {
-      if (onCompleteSession) {
-        onCompleteSession(sessionWords.map((word) => word.id));
+      if (isReviewingCompleted) {
+        setIsReviewingCompleted(false);
+        setReviewIndex(0);
+        setIsRevealed(false);
+        return;
       }
-      setIsCompleted(true);
-      setIsRevealed(false);
-      setIsTimerRunning(false);
+
+      if (activeInProgressSession) {
+        const finishedId = activeInProgressSession.id;
+        onCompleteSession?.(finishedId);
+        setCompletedSessionId(finishedId);
+        setIsReviewingCompleted(false);
+        setIsRevealed(false);
+      }
       return;
     }
 
-    setCurrentIndex((prev) => Math.min(sessionWords.length - 1, prev + 1));
+    const nextIndex = Math.min(sessionWords.length - 1, safeIndex + 1);
+    if (isReviewingCompleted) {
+      setReviewIndex(nextIndex);
+    } else if (activeInProgressSession) {
+      onUpdateSessionIndex?.(activeInProgressSession.id, nextIndex);
+    }
     setIsRevealed(false);
   };
 
   const handleReviewAgain = () => {
-    setIsCompleted(false);
-    setCurrentIndex(0);
+    if (!effectiveCompletedSession) {
+      return;
+    }
+    setIsReviewingCompleted(true);
+    setReviewIndex(0);
     setIsRevealed(false);
   };
 
@@ -213,20 +321,28 @@ export default function DailyPracticePage({
     <div className="mx-auto max-w-3xl space-y-8">
       <section aria-labelledby="daily-practice-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
-          <span>
-            Selected level:{' '}
-            <span className="font-semibold text-teal-800">
-              {selectedLevel
-                ? `${selectedLevel}${levelInfo ? ` — ${levelInfo.label}` : ''}`
-                : 'None selected'}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              Selected level:{' '}
+              <span className="font-semibold text-teal-800">
+                {selectedLevel
+                  ? `${selectedLevel}${levelInfo ? ` — ${levelInfo.label}` : ''}`
+                  : 'None selected'}
+              </span>
             </span>
-          </span>
 
-          {selectedLevel && sessionWords.length > 0 && (
+            {selectedLevel && hasSessionWords && (
+              <span className="text-slate-500 tabular-nums">
+                &middot; Session #{currentSessionNumber}
+              </span>
+            )}
+          </div>
+
+          {selectedLevel && progressWords.length > 0 && (
             <span className="font-medium text-slate-700 tabular-nums">
-              {isCompleted
-                ? `Completed · ${sessionWords.length} of ${sessionWords.length}`
-                : `Word ${safeIndex + 1} of ${sessionWords.length}`}
+              {isShowingCompletion
+                ? `Completed · ${progressWords.length} of ${progressWords.length}`
+                : `Word ${safeIndex + 1} of ${progressWords.length}`}
             </span>
           )}
         </div>
@@ -242,28 +358,30 @@ export default function DailyPracticePage({
           Study each word one card at a time, then reveal its meaning when you are ready.
         </p>
 
-        {hasSessionWords && (
+        {hasSessionWords && progressWords.length > 0 && (
           <div
             role="progressbar"
             aria-valuemin={1}
-            aria-valuemax={sessionWords.length}
-            aria-valuenow={safeIndex + 1}
+            aria-valuemax={progressWords.length}
+            aria-valuenow={isShowingCompletion ? progressWords.length : safeIndex + 1}
             aria-label={
-              isCompleted
-                ? `Practice complete: ${sessionWords.length} of ${sessionWords.length} words reviewed`
-                : `Practice progress: word ${safeIndex + 1} of ${sessionWords.length}`
+              isShowingCompletion
+                ? `Practice complete: ${progressWords.length} of ${progressWords.length} words reviewed`
+                : `Practice progress: word ${safeIndex + 1} of ${progressWords.length}`
             }
             className="grid gap-2 pt-2"
             style={{
-              gridTemplateColumns: `repeat(${sessionWords.length}, minmax(0, 1fr))`,
+              gridTemplateColumns: `repeat(${progressWords.length}, minmax(0, 1fr))`,
             }}
           >
-            {sessionWords.map((item, index) => (
+            {progressWords.map((item, index) => (
               <div
                 key={item.id}
                 className={joinClasses(
                   'h-1.5 rounded-full transition-colors duration-150',
-                  isCompleted || index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
+                  isShowingCompletion || index <= safeIndex
+                    ? 'bg-teal-600'
+                    : 'bg-slate-200'
                 )}
               />
             ))}
@@ -271,77 +389,7 @@ export default function DailyPracticePage({
         )}
       </section>
 
-      {hasSessionWords && !isCompleted && (
-        <section
-          aria-label="Session timer"
-          className="rounded-xl border border-slate-200 bg-white p-4 sm:px-6 sm:py-5"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3.5">
-              <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
-                <Clock className="h-5 w-5" aria-hidden="true" />
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-baseline gap-2.5">
-                  <span className="font-display text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-                    {formatSessionTime(remainingSeconds)}
-                  </span>
-                  <span className="text-xs font-medium text-slate-500">
-                    {isTimerFinished
-                      ? '10-minute guide reached'
-                      : isTimerRunning
-                        ? 'Running · 10-minute guide'
-                        : hasStartedTimer
-                          ? 'Paused · 10-minute guide'
-                          : 'Ready · 10-minute guide'}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {isTimerFinished
-                    ? 'You can keep studying at your own pace without any time limit.'
-                    : 'Optional pacing guide. Studying stays open after the timer reaches 00:00.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {!isTimerFinished && (
-                isTimerRunning ? (
-                  <button
-                    type="button"
-                    onClick={handlePauseTimer}
-                    className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-                  >
-                    <Pause className="h-4 w-4" aria-hidden="true" />
-                    <span>Pause</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleStartOrResumeTimer}
-                    className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-                  >
-                    <Play className="h-4 w-4" aria-hidden="true" />
-                    <span>{hasStartedTimer ? 'Resume' : 'Start Timer'}</span>
-                  </button>
-                )
-              )}
-
-              <button
-                type="button"
-                onClick={handleStartNewSession}
-                className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                <span>New Session</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {!selectedLevel ? (
+      {!selectedLevel && !effectiveCompletedSession ? (
         <section
           aria-live="polite"
           className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
@@ -378,6 +426,177 @@ export default function DailyPracticePage({
             </button>
           </div>
         </section>
+      ) : isShowingCompletion && effectiveCompletedSession ? (
+        <section
+          aria-live="polite"
+          className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
+        >
+          <div className="flex items-start gap-4">
+            <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
+              <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+            </div>
+
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
+                Session complete
+              </h2>
+              <p className="mt-2 max-w-xl text-base leading-relaxed text-slate-600">
+                Well done! You completed session #{currentSessionNumber} for level{' '}
+                <span className="font-semibold text-slate-800">
+                  {completionLevelCode}
+                  {completionLevelInfo ? ` — ${completionLevelInfo.label}` : ''}
+                </span>
+                . These words are now saved in your vocabulary archive and won&apos;t be assigned as new again.
+              </p>
+            </div>
+          </div>
+
+          <dl className="mt-6 grid grid-cols-1 gap-4 border-y border-slate-100 py-5 sm:grid-cols-3">
+            <div>
+              <dt className="text-xs font-semibold tracking-wide text-slate-500">
+                New words completed
+              </dt>
+              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums">
+                {completionWords.length}{' '}
+                {completionWords.length === 1 ? 'word' : 'words'}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs font-semibold tracking-wide text-slate-500">
+                CEFR level
+              </dt>
+              <dd className="mt-1 font-display text-2xl font-semibold text-teal-800 tabular-nums">
+                {completionLevelCode}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs font-semibold tracking-wide text-slate-500">
+                Sessions completed ({completionLevelCode})
+              </dt>
+              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums">
+                {completedSessionsForCompletionLevelCount}
+              </dd>
+            </div>
+          </dl>
+
+          {isLockedByPendingExam ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-5 flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 text-sm text-teal-900"
+            >
+              <Info
+                className="mt-0.5 h-4 w-4 shrink-0 text-teal-700"
+                aria-hidden="true"
+              />
+              <p>
+                Submit the exam for this practice session before starting your next practice session. Taking the exam unlocks the next session regardless of your score.
+              </p>
+            </div>
+          ) : (
+            eligibleWords.length < DAILY_LIMIT && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-5 flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 text-sm text-teal-900"
+              >
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-teal-700"
+                  aria-hidden="true"
+                />
+                <p>
+                  {eligibleWords.length === 0 ? (
+                    <>
+                      No eligible new words remain for level{' '}
+                      <span className="font-semibold">{selectedLevel}</span>. All available words at this level have already been learned or assigned.
+                    </>
+                  ) : (
+                    <>
+                      Only{' '}
+                      <span className="font-semibold tabular-nums">
+                        {eligibleWords.length}
+                      </span>{' '}
+                      eligible new {eligibleWords.length === 1 ? 'word remains' : 'words remain'} at level{' '}
+                      <span className="font-semibold">{selectedLevel}</span> (5 words are needed for a full session). Previously learned words will not be assigned again.
+                    </>
+                  )}
+                </p>
+              </div>
+            )
+          )}
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenPendingExam ? onOpenPendingExam() : onNavigate('exam')
+              }
+              className={joinClasses(
+                'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                isLockedByPendingExam || eligibleWords.length < DAILY_LIMIT
+                  ? 'bg-teal-700 text-white hover:bg-teal-800'
+                  : 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100'
+              )}
+            >
+              Take Exam
+            </button>
+
+            {isLockedByPendingExam ? (
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                className="inline-flex min-h-11 cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-400 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                <span>Start Practice</span>
+              </button>
+            ) : eligibleWords.length >= DAILY_LIMIT ? (
+              <button
+                type="button"
+                onClick={() => handleStartNewSession()}
+                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                <span>Start Practice</span>
+              </button>
+            ) : (
+              eligibleWords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleStartNewSession({ allowPartial: true })}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-700 bg-white px-5 py-2.5 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                >
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    Practice {eligibleWords.length} Remaining{' '}
+                    {eligibleWords.length === 1 ? 'Word' : 'Words'}
+                  </span>
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={handleReviewAgain}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>Review Again</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('home')}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to Dashboard</span>
+            </button>
+          </div>
+        </section>
       ) : sessionWords.length === 0 ? (
         <div className="space-y-8">
           <section
@@ -392,7 +611,9 @@ export default function DailyPracticePage({
                 <h2 className="font-display text-xl font-semibold text-slate-900">
                   {totalLevelWordsCount === 0
                     ? `No vocabulary entries for level ${selectedLevel} yet`
-                    : `No unassigned new words left for level ${selectedLevel}`}
+                    : eligibleWords.length === 0
+                      ? `No eligible new words left for level ${selectedLevel}`
+                      : `Fewer than 5 new words remain for level ${selectedLevel}`}
                 </h2>
                 <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">
                   {totalLevelWordsCount === 0 ? (
@@ -400,13 +621,22 @@ export default function DailyPracticePage({
                       The current dataset does not have any words at level {selectedLevel}
                       {levelInfo ? ` (${levelInfo.label})` : ''}. You can switch to another level or add a new word for this level.
                     </>
-                  ) : (
+                  ) : eligibleWords.length === 0 ? (
                     <>
-                      You have already been assigned all {totalLevelWordsCount} available{' '}
+                      You have already learned or been assigned all {totalLevelWordsCount} available{' '}
                       {totalLevelWordsCount === 1 ? 'word' : 'words'} at level {selectedLevel}.
                       {reviewWords.length > 0
-                        ? ' You can review your previously learned words below, switch levels, or add new words.'
-                        : ' You can switch to another CEFR level or add new words to practice.'}
+                        ? ' Previously learned words are not assigned as new again. You can review them below, switch levels, or add new words.'
+                        : ' Previously learned words are not assigned as new again. You can switch to another CEFR level or add new words.'}
+                    </>
+                  ) : (
+                    <>
+                      Only{' '}
+                      <span className="font-semibold text-slate-800 tabular-nums">
+                        {eligibleWords.length}
+                      </span>{' '}
+                      eligible new {eligibleWords.length === 1 ? 'word remains' : 'words remain'} at level{' '}
+                      <span className="font-semibold text-slate-800">{selectedLevel}</span> (5 words are needed for a full practice session). Previously learned or assigned words will not be assigned again, and your level will not be changed automatically.
                     </>
                   )}
                 </p>
@@ -414,10 +644,29 @@ export default function DailyPracticePage({
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
+              {eligibleWords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleStartNewSession({ allowPartial: true })}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                >
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    Practice {eligibleWords.length} Remaining{' '}
+                    {eligibleWords.length === 1 ? 'Word' : 'Words'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onNavigate('levels')}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                className={joinClasses(
+                  'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                  eligibleWords.length > 0
+                    ? 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100'
+                    : 'bg-teal-700 text-white hover:bg-teal-800'
+                )}
               >
                 Change Level
               </button>
@@ -444,96 +693,6 @@ export default function DailyPracticePage({
             hasAnyLearnedWords={learnedWordIds.length > 0}
           />
         </div>
-      ) : isCompleted ? (
-        <section
-          aria-live="polite"
-          className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
-        >
-          <div className="flex items-start gap-4">
-            <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
-              <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
-            </div>
-
-            <div>
-              <h2 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
-                Session complete
-              </h2>
-              <p className="mt-2 max-w-xl text-base leading-relaxed text-slate-600">
-                Well done! You completed today&apos;s new-word session for level{' '}
-                <span className="font-semibold text-slate-800">
-                  {selectedLevel}
-                  {levelInfo ? ` — ${levelInfo.label}` : ''}
-                </span>
-                . These words are now marked as learned for future review sessions and won&apos;t be assigned as new again.
-              </p>
-            </div>
-          </div>
-
-          <dl className="mt-6 grid grid-cols-1 gap-4 border-y border-slate-100 py-5 sm:grid-cols-2">
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                New words completed
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums">
-                {sessionWords.length}{' '}
-                {sessionWords.length === 1 ? 'word' : 'words'}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                CEFR level
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-teal-800 tabular-nums">
-                {selectedLevel}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            {hasRemainingUnassignedWords && (
-              <button
-                type="button"
-                onClick={handleStartNewSession}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-              >
-                <Play className="h-4 w-4" aria-hidden="true" />
-                <span>Start Another Session</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onNavigate('exam')}
-              className={joinClasses(
-                'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
-                hasRemainingUnassignedWords
-                  ? 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100'
-                  : 'bg-teal-700 text-white hover:bg-teal-800'
-              )}
-            >
-              Take Exam
-            </button>
-
-            <button
-              type="button"
-              onClick={handleReviewAgain}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Review Again</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('home')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Back to Dashboard</span>
-            </button>
-          </div>
-        </section>
       ) : (
         <div className="space-y-6">
           {sessionWords.length < DAILY_LIMIT && (
@@ -547,12 +706,12 @@ export default function DailyPracticePage({
                 aria-hidden="true"
               />
               <p>
-                Fewer than five unassigned new words are available for level{' '}
-                <span className="font-semibold">{selectedLevel}</span> (showing{' '}
+                Practicing the remaining{' '}
                 <span className="font-semibold tabular-nums">
                   {sessionWords.length}
                 </span>{' '}
-                available new {sessionWords.length === 1 ? 'word' : 'words'}).
+                eligible new {sessionWords.length === 1 ? 'word' : 'words'} for level{' '}
+                <span className="font-semibold">{selectedLevel}</span>. Previously learned words are not reassigned.
               </p>
             </div>
           )}
@@ -662,7 +821,13 @@ export default function DailyPracticePage({
                 onClick={handleNext}
                 className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:flex-initial whitespace-nowrap shrink-0"
               >
-                <span>Next</span>
+                <span>
+                  {isLastWord
+                    ? isReviewingCompleted
+                      ? 'Finish Review'
+                      : 'Complete Session'
+                    : 'Next'}
+                </span>
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>

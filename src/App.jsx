@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MainLayout from './components/MainLayout.jsx';
 import HomePage from './pages/HomePage.jsx';
 import LevelSelectionPage from './pages/LevelSelectionPage.jsx';
@@ -17,12 +17,19 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
 import {
+  createPracticeSessionId,
+  getAllAssignedWordIds,
   loadExamHistory,
   loadPracticeProgress,
+  loadTabNavigationState,
   mergeUniqueIds,
   saveExamHistory,
   savePracticeProgress,
+  saveTabNavigationState,
 } from './utils/practiceStorage.js';
+import { getEligiblePracticeVocabulary } from './utils/vocabularyUtils.js';
+
+const DAILY_SESSION_LIMIT = 5;
 
 function AppContent() {
   const {
@@ -32,8 +39,13 @@ function AppContent() {
     saveSelectedLevel,
   } = useAuth();
 
-  const [currentPage, setCurrentPage] = useState(DEFAULT_PAGE);
-  const [selectedLevel, setSelectedLevel] = useState(null);
+  const [initialTabState] = useState(() => loadTabNavigationState());
+  const [currentPage, setCurrentPage] = useState(
+    () => initialTabState.page || DEFAULT_PAGE
+  );
+  const [selectedLevel, setSelectedLevel] = useState(() =>
+    initialTabState.uid === null ? initialTabState.level : null
+  );
   const [vocabularyList, setVocabularyList] = useState(initialVocabulary);
   const [initialProgress] = useState(() => loadPracticeProgress());
   const [assignedWordIds, setAssignedWordIds] = useState(
@@ -45,19 +57,51 @@ function AppContent() {
   const [wordStatuses, setWordStatuses] = useState(
     initialProgress.wordStatuses || {}
   );
+  const [practiceSessions, setPracticeSessions] = useState(
+    initialProgress.practiceSessions || []
+  );
   const [examHistory, setExamHistory] = useState(() => loadExamHistory());
   const [authStatusBanner, setAuthStatusBanner] = useState('');
 
   const prevAuthUidRef = useRef(null);
   const syncedProfileUidRef = useRef(null);
+  const practiceSessionsRef = useRef(practiceSessions);
+  practiceSessionsRef.current = practiceSessions;
+  const examHistoryRef = useRef(examHistory);
+  examHistoryRef.current = examHistory;
+  const isCreatingSessionRef = useRef(false);
+
+  const isSessionExamSubmitted = useCallback((session, history = examHistoryRef.current) => {
+    if (!session || session.status !== 'completed') {
+      return false;
+    }
+    if (session.examSubmitted) {
+      return true;
+    }
+    return history.some((attempt) => attempt.practiceSessionId === session.id);
+  }, []);
+
+  const pendingExamSession = useMemo(() => {
+    const pending = practiceSessions.filter(
+      (session) =>
+        session.status === 'completed' &&
+        !isSessionExamSubmitted(session, examHistory)
+    );
+    return pending.length > 0 ? pending[pending.length - 1] : null;
+  }, [practiceSessions, examHistory, isSessionExamSubmitted]);
 
   useEffect(() => {
     document.title = getPageTitle(currentPage);
   }, [currentPage]);
 
   useEffect(() => {
-    savePracticeProgress({ assignedWordIds, learnedWordIds, wordStatuses });
-  }, [assignedWordIds, learnedWordIds, wordStatuses]);
+    savePracticeProgress({
+      assignedWordIds,
+      learnedWordIds,
+      wordStatuses,
+      practiceSessions,
+    });
+  }, [assignedWordIds, learnedWordIds, wordStatuses, practiceSessions]);
 
   useEffect(() => {
     saveExamHistory(examHistory);
@@ -72,7 +116,15 @@ function AppContent() {
     if (prevAuthUidRef.current !== activeUid) {
       prevAuthUidRef.current = activeUid;
       syncedProfileUidRef.current = null;
-      setSelectedLevel(null);
+      if (
+        activeUid &&
+        initialTabState.uid === activeUid &&
+        initialTabState.level
+      ) {
+        setSelectedLevel(initialTabState.level);
+      } else {
+        setSelectedLevel(null);
+      }
     }
 
     if (
@@ -82,9 +134,22 @@ function AppContent() {
       syncedProfileUidRef.current !== activeUid
     ) {
       syncedProfileUidRef.current = activeUid;
-      setSelectedLevel(userProfile.selectedLevel || null);
+      if (userProfile.selectedLevel) {
+        setSelectedLevel(userProfile.selectedLevel);
+      }
     }
-  }, [isAuthLoading, currentUser, userProfile]);
+  }, [isAuthLoading, currentUser, userProfile, initialTabState]);
+
+  useEffect(() => {
+    if (isAuthLoading) {
+      return;
+    }
+    saveTabNavigationState({
+      page: currentPage,
+      level: selectedLevel,
+      uid: currentUser?.uid || null,
+    });
+  }, [isAuthLoading, currentPage, selectedLevel, currentUser]);
 
   const handleNavigate = (pageId) => {
     if (pageId !== 'sign-in' && authStatusBanner) {
@@ -116,19 +181,182 @@ function AppContent() {
     );
   };
 
-  const handleCompletePracticeSession = (completedNewWordIds) => {
-    if (!Array.isArray(completedNewWordIds) || completedNewWordIds.length === 0) {
+  const handleStartPracticeSession = useCallback(
+    (levelCode, { allowPartial = false } = {}) => {
+      if (!levelCode || isCreatingSessionRef.current) {
+        return null;
+      }
+
+      const currentSessions = practiceSessionsRef.current;
+      const hasPendingExam = currentSessions.some(
+        (session) =>
+          session.status === 'completed' &&
+          !isSessionExamSubmitted(session, examHistoryRef.current)
+      );
+      if (hasPendingExam) {
+        return null;
+      }
+
+      const existingInProgress = currentSessions.find(
+        (session) =>
+          session.level === levelCode &&
+          session.status === 'in_progress' &&
+          session.wordIds.some((id) =>
+            vocabularyList.some((entry) => entry.id === id)
+          )
+      );
+      if (existingInProgress) {
+        return existingInProgress;
+      }
+
+      const excludedIds = getAllAssignedWordIds({
+        assignedWordIds,
+        learnedWordIds,
+        practiceSessions: currentSessions,
+      });
+
+      const eligibleWords = getEligiblePracticeVocabulary(
+        levelCode,
+        vocabularyList,
+        excludedIds
+      );
+
+      if (eligibleWords.length === 0) {
+        return null;
+      }
+
+      if (eligibleWords.length < DAILY_SESSION_LIMIT && !allowPartial) {
+        return null;
+      }
+
+      isCreatingSessionRef.current = true;
+      const selectedWords = eligibleWords.slice(0, DAILY_SESSION_LIMIT);
+      const nowIso = new Date().toISOString();
+      const newSession = {
+        id: createPracticeSessionId(),
+        level: levelCode,
+        wordIds: selectedWords.map((word) => word.id),
+        currentIndex: 0,
+        status: 'in_progress',
+        isPartial: selectedWords.length < DAILY_SESSION_LIMIT,
+        examSubmitted: false,
+        examAttemptIds: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        completedAt: null,
+      };
+
+      const nextSessions = [...currentSessions, newSession];
+      practiceSessionsRef.current = nextSessions;
+      setPracticeSessions(nextSessions);
+
+      window.setTimeout(() => {
+        isCreatingSessionRef.current = false;
+      }, 0);
+
+      return newSession;
+    },
+    [assignedWordIds, learnedWordIds, vocabularyList, isSessionExamSubmitted]
+  );
+
+  const handleUpdatePracticeSessionIndex = useCallback((sessionId, nextIndex) => {
+    if (!sessionId || !Number.isInteger(nextIndex) || nextIndex < 0) {
       return;
     }
-    setAssignedWordIds((prev) => mergeUniqueIds(prev, completedNewWordIds));
-    setLearnedWordIds((prev) => mergeUniqueIds(prev, completedNewWordIds));
-  };
 
-  const handleSaveExamAttempt = (attempt) => {
+    let didUpdate = false;
+    const nextSessions = practiceSessionsRef.current.map((session) => {
+      if (session.id !== sessionId || session.status !== 'in_progress') {
+        return session;
+      }
+      const clampedIndex = Math.min(nextIndex, session.wordIds.length - 1);
+      if (clampedIndex === session.currentIndex) {
+        return session;
+      }
+      didUpdate = true;
+      return {
+        ...session,
+        currentIndex: clampedIndex,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    if (!didUpdate) {
+      return;
+    }
+
+    practiceSessionsRef.current = nextSessions;
+    setPracticeSessions(nextSessions);
+  }, []);
+
+  const handleCompletePracticeSession = useCallback((sessionId) => {
+    if (!sessionId) {
+      return;
+    }
+
+    const targetSession = practiceSessionsRef.current.find(
+      (session) => session.id === sessionId
+    );
+    if (!targetSession || targetSession.status === 'completed') {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextSessions = practiceSessionsRef.current.map((session) =>
+      session.id === sessionId
+        ? {
+            ...session,
+            status: 'completed',
+            examSubmitted: Boolean(session.examSubmitted),
+            examAttemptIds: Array.isArray(session.examAttemptIds)
+              ? session.examAttemptIds
+              : [],
+            updatedAt: nowIso,
+            completedAt: nowIso,
+          }
+        : session
+    );
+
+    practiceSessionsRef.current = nextSessions;
+    setPracticeSessions(nextSessions);
+    setAssignedWordIds((prev) => mergeUniqueIds(prev, targetSession.wordIds));
+    setLearnedWordIds((prev) => mergeUniqueIds(prev, targetSession.wordIds));
+  }, []);
+
+  const handleSaveExamAttempt = useCallback((attempt) => {
     if (!attempt || !attempt.id) {
       return;
     }
-    setExamHistory((prev) => [attempt, ...prev]);
+
+    setExamHistory((prev) => {
+      const next = [attempt, ...prev];
+      examHistoryRef.current = next;
+      return next;
+    });
+
+    if (attempt.practiceSessionId) {
+      const nowIso = new Date().toISOString();
+      const nextSessions = practiceSessionsRef.current.map((session) => {
+        if (session.id !== attempt.practiceSessionId) {
+          return session;
+        }
+        return {
+          ...session,
+          examSubmitted: true,
+          examAttemptIds: mergeUniqueIds(session.examAttemptIds || [], [attempt.id]),
+          updatedAt: nowIso,
+        };
+      });
+      practiceSessionsRef.current = nextSessions;
+      setPracticeSessions(nextSessions);
+    }
+  }, []);
+
+  const handleOpenPendingExam = () => {
+    if (pendingExamSession?.level && pendingExamSession.level !== selectedLevel) {
+      setSelectedLevel(pendingExamSession.level);
+    }
+    handleNavigate('exam');
   };
 
   const handleSetWordStatus = (wordId, nextStatus) => {
@@ -158,6 +386,8 @@ function AppContent() {
           <ExamPage
             selectedLevel={selectedLevel}
             vocabularyList={vocabularyList}
+            practiceSessions={practiceSessions}
+            pendingExamSession={pendingExamSession}
             examHistory={examHistory}
             onSaveExamAttempt={handleSaveExamAttempt}
             onNavigate={handleNavigate}
@@ -170,8 +400,13 @@ function AppContent() {
             vocabularyList={vocabularyList}
             assignedWordIds={assignedWordIds}
             learnedWordIds={learnedWordIds}
+            practiceSessions={practiceSessions}
+            pendingExamSession={pendingExamSession}
+            onStartPracticeSession={handleStartPracticeSession}
+            onUpdateSessionIndex={handleUpdatePracticeSessionIndex}
             onToggleLearnedWord={handleToggleLearnedWord}
             onCompleteSession={handleCompletePracticeSession}
+            onOpenPendingExam={handleOpenPendingExam}
             onNavigate={handleNavigate}
           />
         );
@@ -259,6 +494,9 @@ function AppContent() {
             onNavigate={handleNavigate}
             selectedLevel={selectedLevel}
             onSelectLevel={handleSelectLevel}
+            pendingExamSession={pendingExamSession}
+            onOpenPendingExam={handleOpenPendingExam}
+            onStartPracticeSession={handleStartPracticeSession}
           />
         );
     }

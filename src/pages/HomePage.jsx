@@ -28,53 +28,57 @@ export default function HomePage({
   onNavigate,
   selectedLevel,
   onSelectLevel,
+  pendingExamSession = null,
+  onOpenPendingExam,
+  onStartPracticeSession,
 }) {
-  const [pendingDestination, setPendingDestination] = useState(null);
+  const [isLevelChooserOpen, setIsLevelChooserOpen] = useState(false);
   const { currentUser, isProfileLoading, profileError } = useAuth();
+  const isPracticeLockedByExam = Boolean(pendingExamSession);
 
   const selectedLevelInfo = LEVEL_OPTIONS.find(
     (level) => level.code === selectedLevel
   );
 
   useEffect(() => {
-    if (!pendingDestination) {
+    if (!isLevelChooserOpen) {
       return undefined;
     }
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        setPendingDestination(null);
+        setIsLevelChooserOpen(false);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingDestination]);
+  }, [isLevelChooserOpen]);
 
   const handleSelectLevel = (levelCode) => {
     onSelectLevel(levelCode);
   };
 
-  const handleStartLearning = () => {
-    onNavigate('lesson');
-  };
-
-  const handleOpenLevelChooser = (destination) => {
-    setPendingDestination(destination);
+  const handleOpenLevelChooser = () => {
+    if (isPracticeLockedByExam) {
+      return;
+    }
+    setIsLevelChooserOpen(true);
   };
 
   const handleCloseLevelChooser = () => {
-    setPendingDestination(null);
+    setIsLevelChooserOpen(false);
   };
 
   const handleConfirmLevel = (levelCode) => {
-    const destination = pendingDestination;
-    if (!destination) {
+    if (isPracticeLockedByExam) {
+      setIsLevelChooserOpen(false);
       return;
     }
     onSelectLevel(levelCode);
-    setPendingDestination(null);
-    onNavigate(destination);
+    onStartPracticeSession?.(levelCode);
+    setIsLevelChooserOpen(false);
+    onNavigate('daily-practice');
   };
 
   return (
@@ -95,29 +99,16 @@ export default function HomePage({
             {HOME_WELCOME.description}
           </p>
 
-          <div className="mt-7 flex flex-wrap items-center gap-3">
+          <div className="mt-7 flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={handleStartLearning}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              onClick={handleOpenLevelChooser}
+              disabled={isPracticeLockedByExam}
+              aria-disabled={isPracticeLockedByExam}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:hover:bg-slate-200 whitespace-nowrap shrink-0"
             >
-              {HOME_WELCOME.primaryActionLabel}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleOpenLevelChooser('daily-practice')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-teal-700 bg-white px-5 py-2.5 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              Start Practice
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleOpenLevelChooser('exam')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              Take Exam
+              <span>Start Practice</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
 
             {selectedLevelInfo && (
@@ -130,6 +121,42 @@ export default function HomePage({
               </span>
             )}
           </div>
+
+          {pendingExamSession && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-5 flex flex-col gap-3 rounded-xl border border-teal-200 bg-teal-50/80 p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-3">
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-teal-700"
+                  aria-hidden="true"
+                />
+                <p className="text-sm leading-relaxed text-teal-950">
+                  Complete the exam for your recent{' '}
+                  <span className="font-semibold">
+                    {pendingExamSession.level}
+                  </span>{' '}
+                  practice session (
+                  <span className="tabular-nums">
+                    {pendingExamSession.wordIds.length}{' '}
+                    {pendingExamSession.wordIds.length === 1 ? 'word' : 'words'}
+                  </span>
+                  ) before starting your next session.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenPendingExam}
+                className="inline-flex min-h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap"
+              >
+                <span>Take Exam</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         <aside
@@ -328,7 +355,7 @@ export default function HomePage({
         </div>
       </section>
 
-      {pendingDestination && (
+      {isLevelChooserOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
           onClick={handleCloseLevelChooser}
@@ -346,9 +373,7 @@ export default function HomePage({
                   id="level-chooser-title"
                   className="font-display text-2xl font-semibold tracking-tight text-slate-900"
                 >
-                  {pendingDestination === 'exam'
-                    ? 'Choose your level for the Exam'
-                    : 'Choose your level for Daily Practice'}
+                  Choose your level for Daily Practice
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
                   {selectedLevelInfo

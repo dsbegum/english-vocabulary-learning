@@ -19,7 +19,6 @@ export const NAV_ITEMS = [
 export const HOME_WELCOME = {
   heading: 'Your daily English practice starts here.',
   description: 'Build your vocabulary, five words at a time.',
-  primaryActionLabel: 'Start Learning',
 };
 
 export const LEVEL_PAGE_INFO = {

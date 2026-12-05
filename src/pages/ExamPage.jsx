@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -12,7 +13,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { LEVEL_OPTIONS } from '../data/appConfig.js';
-import { buildExamQuestions, getDailyPracticeVocabulary } from '../utils/vocabularyUtils.js';
+import {
+  clearActiveExamProgress,
+  loadActiveExamProgress,
+  saveActiveExamProgress,
+} from '../utils/practiceStorage.js';
+import {
+  buildExamQuestionsForWords,
+  getDailyPracticeVocabulary,
+} from '../utils/vocabularyUtils.js';
 import { joinClasses } from '../utils/navigation.js';
 
 const EXAM_LIMIT = 5;
@@ -48,45 +57,205 @@ function getEncouragingMessage(scorePercentage) {
 export default function ExamPage({
   selectedLevel,
   vocabularyList,
+  practiceSessions = [],
+  pendingExamSession = null,
   examHistory = [],
   onSaveExamAttempt,
   onNavigate,
 }) {
-  const levelInfo = LEVEL_OPTIONS.find((item) => item.code === selectedLevel);
-
-  const levelWords = useMemo(
-    () =>
-      selectedLevel
-        ? getDailyPracticeVocabulary(selectedLevel, vocabularyList, EXAM_LIMIT)
-        : [],
-    [selectedLevel, vocabularyList]
-  );
-
-  const [examAttempt, setExamAttempt] = useState(0);
-
-  const questions = useMemo(
-    () =>
-      selectedLevel
-        ? buildExamQuestions(selectedLevel, vocabularyList, EXAM_LIMIT)
-        : [],
-    [selectedLevel, vocabularyList, examAttempt]
-  );
-
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [selectedChoiceId, setSelectedChoiceId] = useState(null);
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [submittedAnswers, setSubmittedAnswers] = useState({});
-  const [submittedChoices, setSubmittedChoices] = useState({});
-  const [isFinished, setIsFinished] = useState(false);
+  const [initialSavedExam] = useState(() => loadActiveExamProgress());
+  const [lockedSessionId, setLockedSessionId] = useState(() => {
+    if (pendingExamSession?.id) {
+      return pendingExamSession.id;
+    }
+    if (initialSavedExam?.practiceSessionId) {
+      return initialSavedExam.practiceSessionId;
+    }
+    return null;
+  });
 
   useEffect(() => {
+    if (pendingExamSession?.id && pendingExamSession.id !== lockedSessionId) {
+      setLockedSessionId(pendingExamSession.id);
+    }
+  }, [pendingExamSession, lockedSessionId]);
+
+  const fallbackCompletedSession = useMemo(() => {
+    const completed = practiceSessions.filter(
+      (session) => session.status === 'completed'
+    );
+    if (completed.length === 0) {
+      return null;
+    }
+    if (selectedLevel) {
+      const sameLevel = completed.filter(
+        (session) => session.level === selectedLevel
+      );
+      if (sameLevel.length > 0) {
+        return sameLevel[sameLevel.length - 1];
+      }
+    }
+    return completed[completed.length - 1];
+  }, [practiceSessions, selectedLevel]);
+
+  const targetSession = useMemo(() => {
+    if (lockedSessionId) {
+      const matched = practiceSessions.find(
+        (session) => session.id === lockedSessionId
+      );
+      if (matched) {
+        return matched;
+      }
+    }
+    return pendingExamSession || fallbackCompletedSession || null;
+  }, [lockedSessionId, practiceSessions, pendingExamSession, fallbackCompletedSession]);
+
+  const effectiveLevel =
+    targetSession?.level ||
+    (!targetSession && initialSavedExam?.level) ||
+    selectedLevel ||
+    null;
+
+  const levelInfo = LEVEL_OPTIONS.find((item) => item.code === effectiveLevel);
+
+  const targetWordEntries = useMemo(() => {
+    if (targetSession) {
+      return targetSession.wordIds
+        .map((id) => vocabularyList.find((item) => item.id === id))
+        .filter(Boolean);
+    }
+    if (effectiveLevel) {
+      return getDailyPracticeVocabulary(
+        effectiveLevel,
+        vocabularyList,
+        EXAM_LIMIT
+      );
+    }
+    return [];
+  }, [targetSession, effectiveLevel, vocabularyList]);
+
+  const targetSessionId = targetSession?.id || null;
+  const didMatchSavedExam = Boolean(
+    initialSavedExam &&
+      ((targetSessionId &&
+        initialSavedExam.practiceSessionId === targetSessionId) ||
+        (!targetSessionId &&
+          !initialSavedExam.practiceSessionId &&
+          initialSavedExam.level === effectiveLevel))
+  );
+
+  const [questions, setQuestions] = useState(() => {
+    if (didMatchSavedExam && initialSavedExam?.questions?.length > 0) {
+      return initialSavedExam.questions;
+    }
+    if (targetWordEntries.length > 0) {
+      return buildExamQuestionsForWords(
+        targetWordEntries,
+        vocabularyList,
+        effectiveLevel
+      );
+    }
+    return [];
+  });
+
+  const [currentIndex, setCurrentIndex] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.currentIndex || 0 : 0
+  );
+  const [selectedChoiceId, setSelectedChoiceId] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.selectedChoiceId || null : null
+  );
+  const [isSubmitted, setIsSubmitted] = useState(() =>
+    didMatchSavedExam ? Boolean(initialSavedExam?.isSubmitted) : false
+  );
+  const [submittedAnswers, setSubmittedAnswers] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.submittedAnswers || {} : {}
+  );
+  const [submittedChoices, setSubmittedChoices] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.submittedChoices || {} : {}
+  );
+  const [isFinished, setIsFinished] = useState(false);
+
+  const prevExamContextRef = useRef(
+    `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`
+  );
+  const usedSavedExamRef = useRef(didMatchSavedExam);
+
+  useEffect(() => {
+    const nextContext = `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`;
+    if (prevExamContextRef.current === nextContext) {
+      return;
+    }
+    prevExamContextRef.current = nextContext;
+
+    if (
+      usedSavedExamRef.current &&
+      initialSavedExam &&
+      ((targetSessionId &&
+        initialSavedExam.practiceSessionId === targetSessionId) ||
+        (!targetSessionId && initialSavedExam.level === effectiveLevel))
+    ) {
+      return;
+    }
+
+    const nextQuestions =
+      targetWordEntries.length > 0
+        ? buildExamQuestionsForWords(
+            targetWordEntries,
+            vocabularyList,
+            effectiveLevel
+          )
+        : [];
+    setQuestions(nextQuestions);
     setCurrentIndex(0);
     setSelectedChoiceId(null);
     setIsSubmitted(false);
     setSubmittedAnswers({});
     setSubmittedChoices({});
     setIsFinished(false);
-  }, [selectedLevel]);
+  }, [
+    targetSessionId,
+    effectiveLevel,
+    targetWordEntries,
+    vocabularyList,
+    initialSavedExam,
+  ]);
+
+  useEffect(() => {
+    if (isFinished || !effectiveLevel || questions.length === 0) {
+      return;
+    }
+    saveActiveExamProgress({
+      practiceSessionId: targetSessionId,
+      level: effectiveLevel,
+      questions,
+      currentIndex,
+      selectedChoiceId,
+      isSubmitted,
+      submittedAnswers,
+      submittedChoices,
+    });
+  }, [
+    isFinished,
+    targetSessionId,
+    effectiveLevel,
+    questions,
+    currentIndex,
+    selectedChoiceId,
+    isSubmitted,
+    submittedAnswers,
+    submittedChoices,
+  ]);
+
+  const sessionNumber = useMemo(() => {
+    if (!targetSession) {
+      return null;
+    }
+    const levelSessions = practiceSessions.filter(
+      (session) => session.level === targetSession.level
+    );
+    const idx = levelSessions.findIndex((s) => s.id === targetSession.id);
+    return idx >= 0 ? idx + 1 : null;
+  }, [targetSession, practiceSessions]);
 
   const safeIndex =
     questions.length > 0 ? Math.min(currentIndex, questions.length - 1) : 0;
@@ -137,12 +306,14 @@ export default function ExamPage({
     }
 
     if (isLastQuestion) {
-      if (onSaveExamAttempt && selectedLevel && questions.length > 0) {
+      if (onSaveExamAttempt && effectiveLevel && questions.length > 0) {
         const timestamp = Date.now();
-        const levelSlug = selectedLevel.toLowerCase();
+        const levelSlug = effectiveLevel.toLowerCase();
         const randomSuffix = Math.random().toString(36).slice(2, 6);
         const attemptId = `attempt-${levelSlug}-${timestamp}-${randomSuffix}`;
-        const examId = `exam-${levelSlug}-${timestamp}`;
+        const examId = targetSession
+          ? `exam-${targetSession.id}`
+          : `exam-${levelSlug}-${timestamp}`;
 
         const answers = questions.map((question) => {
           const chosenId = submittedChoices[question.id] || '';
@@ -165,7 +336,9 @@ export default function ExamPage({
         onSaveExamAttempt({
           id: attemptId,
           examId,
-          level: selectedLevel,
+          practiceSessionId: targetSession ? targetSession.id : null,
+          wordIds: targetWordEntries.map((word) => word.id),
+          level: effectiveLevel,
           completedAt: new Date(timestamp).toISOString(),
           correctCount,
           incorrectCount,
@@ -175,6 +348,7 @@ export default function ExamPage({
         });
       }
 
+      clearActiveExamProgress();
       setIsFinished(true);
       setSelectedChoiceId(null);
       setIsSubmitted(false);
@@ -186,30 +360,67 @@ export default function ExamPage({
     setIsSubmitted(false);
   };
 
-  const handleRestartExam = () => {
-    setExamAttempt((prev) => prev + 1);
+  const handleRestartExam = (overrideSessionId = null) => {
+    const nextSessionId =
+      typeof overrideSessionId === 'string' && overrideSessionId
+        ? overrideSessionId
+        : targetSessionId;
+    const nextSession = nextSessionId
+      ? practiceSessions.find((s) => s.id === nextSessionId) || null
+      : null;
+    const nextLevel = nextSession?.level || effectiveLevel;
+    const nextEntries = nextSession
+      ? nextSession.wordIds
+          .map((id) => vocabularyList.find((item) => item.id === id))
+          .filter(Boolean)
+      : nextLevel
+        ? getDailyPracticeVocabulary(nextLevel, vocabularyList, EXAM_LIMIT)
+        : [];
+
+    clearActiveExamProgress();
+    usedSavedExamRef.current = false;
+    if (nextSessionId && nextSessionId !== lockedSessionId) {
+      setLockedSessionId(nextSessionId);
+      prevExamContextRef.current = `${nextSessionId}::${nextLevel || 'none'}`;
+    }
+
+    const refreshedQuestions =
+      nextEntries.length > 0
+        ? buildExamQuestionsForWords(nextEntries, vocabularyList, nextLevel)
+        : [];
+
+    setQuestions(refreshedQuestions);
     setCurrentIndex(0);
     setSelectedChoiceId(null);
     setIsSubmitted(false);
     setSubmittedAnswers({});
     setSubmittedChoices({});
     setIsFinished(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <section aria-labelledby="exam-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
-          <span>
-            Selected level:{' '}
-            <span className="font-semibold text-teal-800">
-              {selectedLevel
-                ? `${selectedLevel}${levelInfo ? ` — ${levelInfo.label}` : ''}`
-                : 'None selected'}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              Selected level:{' '}
+              <span className="font-semibold text-teal-800">
+                {effectiveLevel
+                  ? `${effectiveLevel}${levelInfo ? ` — ${levelInfo.label}` : ''}`
+                  : 'None selected'}
+              </span>
             </span>
-          </span>
 
-          {selectedLevel && questions.length > 0 && (
+            {sessionNumber && (
+              <span className="text-slate-500 tabular-nums">
+                &middot; Practice Session #{sessionNumber}
+              </span>
+            )}
+          </div>
+
+          {effectiveLevel && questions.length > 0 && (
             <span className="font-medium text-slate-700 tabular-nums">
               {isFinished
                 ? `Completed · ${questions.length} of ${questions.length}`
@@ -226,10 +437,12 @@ export default function ExamPage({
         </h1>
 
         <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-          Choose the English meaning that best matches each word from your selected CEFR level.
+          {targetSession
+            ? 'Choose the English meaning that best matches each word from your practice session.'
+            : 'Choose the English meaning that best matches each word from your selected CEFR level.'}
         </p>
 
-        {selectedLevel && questions.length > 0 && (
+        {effectiveLevel && questions.length > 0 && (
           <div
             aria-label={
               isFinished
@@ -254,7 +467,7 @@ export default function ExamPage({
         )}
       </section>
 
-      {!selectedLevel ? (
+      {!effectiveLevel ? (
         <section
           aria-live="polite"
           className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
@@ -268,7 +481,7 @@ export default function ExamPage({
                 No CEFR level selected yet
               </h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">
-                Select a CEFR level first so we can prepare multiple-choice questions for your exam.
+                Select a CEFR level first or complete a practice session so we can prepare multiple-choice questions for your exam.
               </p>
             </div>
           </div>
@@ -305,9 +518,9 @@ export default function ExamPage({
                 Not enough vocabulary entries to build an exam
               </h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">
-                {levelWords.length === 0
-                  ? `There are no vocabulary entries for level ${selectedLevel} in the current dataset.`
-                  : `At least four unique English meanings are needed in the vocabulary dataset to build valid four-choice questions for level ${selectedLevel}.`}{' '}
+                {targetWordEntries.length === 0
+                  ? `There are no vocabulary entries for level ${effectiveLevel} in the current dataset.`
+                  : `At least four unique English meanings are needed in the vocabulary dataset to build valid four-choice questions for level ${effectiveLevel}.`}{' '}
                 You can choose another level or add more words first.
               </p>
             </div>
@@ -398,16 +611,49 @@ export default function ExamPage({
           <p className="mt-4 text-sm text-slate-600">
             CEFR level:{' '}
             <span className="font-semibold text-slate-800">
-              {selectedLevel}
+              {effectiveLevel}
               {levelInfo ? ` — ${levelInfo.label}` : ''}
             </span>
+            {sessionNumber ? ` · Practice Session #${sessionNumber}` : ''}
           </p>
 
+          {!pendingExamSession && targetSession && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-5 flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 text-sm text-teal-900"
+            >
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-teal-700"
+                aria-hidden="true"
+              />
+              <p>
+                Exam submitted and saved. Your next five-word practice session is now unlocked.
+              </p>
+            </div>
+          )}
+
           <div className="mt-6 flex flex-wrap items-center gap-3">
+            {!pendingExamSession && (
+              <button
+                type="button"
+                onClick={() => onNavigate('daily-practice')}
+                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              >
+                <span>Start Practice</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={handleRestartExam}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              onClick={() => handleRestartExam()}
+              className={joinClasses(
+                'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                !pendingExamSession
+                  ? 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100'
+                  : 'bg-teal-700 text-white hover:bg-teal-800'
+              )}
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Retry Exam</span>
@@ -436,15 +682,9 @@ export default function ExamPage({
                 aria-hidden="true"
               />
               <p>
-                Level <span className="font-semibold">{selectedLevel}</span> currently has{' '}
-                <span className="font-semibold tabular-nums">
-                  {questions.length}
-                </span>{' '}
-                {questions.length === 1 ? 'word' : 'words'} in the sample dataset, so this exam includes{' '}
-                <span className="font-semibold tabular-nums">
-                  {questions.length}
-                </span>{' '}
-                {questions.length === 1 ? 'question' : 'questions'}.
+                {targetSession
+                  ? `This exam tests the ${questions.length} ${questions.length === 1 ? 'word' : 'words'} from your recent ${effectiveLevel} practice session.`
+                  : `Level ${effectiveLevel} currently has ${questions.length} ${questions.length === 1 ? 'word' : 'words'} in the sample dataset, so this exam includes ${questions.length} ${questions.length === 1 ? 'question' : 'questions'}.`}
               </p>
             </div>
           )}
@@ -608,12 +848,20 @@ export default function ExamPage({
         </div>
       )}
 
-      <ExamHistorySection examHistory={examHistory} />
+      <ExamHistorySection
+        examHistory={examHistory}
+        practiceSessions={practiceSessions}
+        onRetryAttemptSession={(sessionId) => handleRestartExam(sessionId)}
+      />
     </div>
   );
 }
 
-function ExamHistorySection({ examHistory }) {
+function ExamHistorySection({
+  examHistory,
+  practiceSessions = [],
+  onRetryAttemptSession,
+}) {
   const [openedAttemptId, setOpenedAttemptId] = useState(null);
 
   const handleToggleAttempt = (attemptId) => {
@@ -659,6 +907,10 @@ function ExamHistorySection({ examHistory }) {
         <div className="space-y-4">
           {examHistory.map((attempt) => {
             const isOpen = openedAttemptId === attempt.id;
+            const linkedSessionExists = Boolean(
+              attempt.practiceSessionId &&
+                practiceSessions.some((s) => s.id === attempt.practiceSessionId)
+            );
             return (
               <article
                 key={attempt.id}
@@ -690,19 +942,34 @@ function ExamHistorySection({ examHistory }) {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleToggleAttempt(attempt.id)}
-                    aria-expanded={isOpen}
-                    className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-                  >
-                    <span>{isOpen ? 'Hide Results' : 'View Results'}</span>
-                    {isOpen ? (
-                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {linkedSessionExists && onRetryAttemptSession && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRetryAttemptSession(attempt.practiceSessionId)
+                        }
+                        className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Retry</span>
+                      </button>
                     )}
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAttempt(attempt.id)}
+                      aria-expanded={isOpen}
+                      className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                    >
+                      <span>{isOpen ? 'Hide Results' : 'View Results'}</span>
+                      {isOpen ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {isOpen && (

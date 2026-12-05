@@ -15,20 +15,29 @@ export function getVocabularyByLevel(level, entries = vocabulary) {
   return entries.filter((entry) => entry.level === targetLevel);
 }
 
+export function getEligiblePracticeVocabulary(
+  level,
+  entries = vocabulary,
+  excludeIds = []
+) {
+  const levelEntries = getVocabularyByLevel(level, entries);
+  if (!Array.isArray(excludeIds) || excludeIds.length === 0) {
+    return levelEntries;
+  }
+  const excludedSet = new Set(excludeIds);
+  return levelEntries.filter((entry) => !excludedSet.has(entry.id));
+}
+
 export function getDailyPracticeVocabulary(
   level,
   entries = vocabulary,
   limit = 5,
   excludeIds = []
 ) {
-  const levelEntries = getVocabularyByLevel(level, entries);
-  if (!Array.isArray(excludeIds) || excludeIds.length === 0) {
-    return levelEntries.slice(0, limit);
-  }
-  const excludedSet = new Set(excludeIds);
-  return levelEntries
-    .filter((entry) => !excludedSet.has(entry.id))
-    .slice(0, limit);
+  return getEligiblePracticeVocabulary(level, entries, excludeIds).slice(
+    0,
+    limit
+  );
 }
 
 export function getReviewVocabulary({
@@ -81,24 +90,33 @@ function shuffleItems(items) {
   return copy;
 }
 
-export function buildExamQuestions(level, entries = vocabulary, limit = 5) {
-  const targetEntries = getDailyPracticeVocabulary(level, entries, limit);
-  if (targetEntries.length === 0) {
+export function buildExamQuestionsForWords(
+  targetEntries = [],
+  allEntries = vocabulary,
+  preferredLevel = ''
+) {
+  if (!Array.isArray(targetEntries) || targetEntries.length === 0) {
     return [];
   }
 
-  const normalizedTargetLevel = normalizeLevel(level);
-  const sameLevelPool = entries.filter(
-    (item) => item.level === normalizedTargetLevel
+  const normalizedTargetLevel = normalizeLevel(
+    preferredLevel || targetEntries[0]?.level || ''
   );
-  const otherLevelPool = entries.filter(
-    (item) => item.level !== normalizedTargetLevel
-  );
+  const sameLevelPool = normalizedTargetLevel
+    ? allEntries.filter((item) => item.level === normalizedTargetLevel)
+    : [];
+  const otherLevelPool = normalizedTargetLevel
+    ? allEntries.filter((item) => item.level !== normalizedTargetLevel)
+    : allEntries;
   const orderedPool = [...sameLevelPool, ...otherLevelPool];
 
   const questions = [];
 
   for (const target of targetEntries) {
+    if (!target || !target.id) {
+      continue;
+    }
+
     const correctMeaning = String(target.definition || '').trim();
     if (!correctMeaning) {
       continue;
@@ -148,6 +166,11 @@ export function buildExamQuestions(level, entries = vocabulary, limit = 5) {
   }
 
   return questions;
+}
+
+export function buildExamQuestions(level, entries = vocabulary, limit = 5) {
+  const targetEntries = getDailyPracticeVocabulary(level, entries, limit);
+  return buildExamQuestionsForWords(targetEntries, entries, level);
 }
 
 export function getExpressionsByLevel(level, entries = expressions) {

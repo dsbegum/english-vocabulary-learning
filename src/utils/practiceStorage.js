@@ -1,7 +1,10 @@
 const PRACTICE_STORAGE_KEY = 'english_vocab_practice_progress_v1';
 const EXAM_HISTORY_STORAGE_KEY = 'english_vocab_exam_history_v1';
+const ACTIVE_EXAM_STORAGE_KEY = 'english_vocab_active_exam_v1';
+const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
 
 const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
+const VALID_SESSION_STATUSES = new Set(['in_progress', 'completed']);
 
 function sanitizeIdList(value) {
   if (!Array.isArray(value)) {
@@ -47,12 +50,113 @@ function sanitizeWordStatuses(value) {
   return sanitized;
 }
 
+function sanitizePracticeSession(session) {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    return null;
+  }
+
+  const id = typeof session.id === 'string' ? session.id.trim() : '';
+  const level =
+    typeof session.level === 'string' ? session.level.trim().toUpperCase() : '';
+  const wordIds = sanitizeIdList(session.wordIds);
+  const status =
+    typeof session.status === 'string' ? session.status.trim().toLowerCase() : '';
+
+  if (!id || !level || wordIds.length === 0 || !VALID_SESSION_STATUSES.has(status)) {
+    return null;
+  }
+
+  const rawIndex = Number(session.currentIndex);
+  const currentIndex =
+    Number.isInteger(rawIndex) && rawIndex >= 0
+      ? Math.min(rawIndex, wordIds.length - 1)
+      : 0;
+
+  const createdAt =
+    typeof session.createdAt === 'string' && session.createdAt.trim()
+      ? session.createdAt.trim()
+      : new Date().toISOString();
+  const updatedAt =
+    typeof session.updatedAt === 'string' && session.updatedAt.trim()
+      ? session.updatedAt.trim()
+      : createdAt;
+  const completedAt =
+    status === 'completed' &&
+    typeof session.completedAt === 'string' &&
+    session.completedAt.trim()
+      ? session.completedAt.trim()
+      : null;
+
+  return {
+    id,
+    level,
+    wordIds,
+    currentIndex,
+    status,
+    isPartial: Boolean(session.isPartial) || wordIds.length < 5,
+    examSubmitted: Boolean(session.examSubmitted),
+    examAttemptIds: sanitizeIdList(session.examAttemptIds),
+    createdAt,
+    updatedAt,
+    completedAt,
+  };
+}
+
+function sanitizePracticeSessions(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const seenIds = new Set();
+  const sessions = [];
+
+  for (const item of value) {
+    const sanitized = sanitizePracticeSession(item);
+    if (!sanitized || seenIds.has(sanitized.id)) {
+      continue;
+    }
+    seenIds.add(sanitized.id);
+    sessions.push(sanitized);
+  }
+
+  return sessions;
+}
+
+export function createPracticeSessionId() {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return `session-${crypto.randomUUID()}`;
+  }
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function getAllAssignedWordIds({
+  assignedWordIds = [],
+  learnedWordIds = [],
+  practiceSessions = [],
+} = {}) {
+  const sessionWordIds = Array.isArray(practiceSessions)
+    ? practiceSessions.flatMap((session) =>
+        Array.isArray(session?.wordIds) ? session.wordIds : []
+      )
+    : [];
+
+  return sanitizeIdList([
+    ...(assignedWordIds || []),
+    ...(learnedWordIds || []),
+    ...sessionWordIds,
+  ]);
+}
+
 export function loadPracticeProgress() {
   if (typeof window === 'undefined' || !window.localStorage) {
     return {
       assignedWordIds: [],
       learnedWordIds: [],
       wordStatuses: {},
+      practiceSessions: [],
     };
   }
 
@@ -63,6 +167,7 @@ export function loadPracticeProgress() {
         assignedWordIds: [],
         learnedWordIds: [],
         wordStatuses: {},
+        practiceSessions: [],
       };
     }
 
@@ -72,6 +177,7 @@ export function loadPracticeProgress() {
         assignedWordIds: [],
         learnedWordIds: [],
         wordStatuses: {},
+        practiceSessions: [],
       };
     }
 
@@ -79,12 +185,14 @@ export function loadPracticeProgress() {
       assignedWordIds: sanitizeIdList(parsed.assignedWordIds),
       learnedWordIds: sanitizeIdList(parsed.learnedWordIds),
       wordStatuses: sanitizeWordStatuses(parsed.wordStatuses),
+      practiceSessions: sanitizePracticeSessions(parsed.practiceSessions),
     };
   } catch {
     return {
       assignedWordIds: [],
       learnedWordIds: [],
       wordStatuses: {},
+      practiceSessions: [],
     };
   }
 }
@@ -93,6 +201,7 @@ export function savePracticeProgress({
   assignedWordIds,
   learnedWordIds,
   wordStatuses = {},
+  practiceSessions = [],
 }) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
@@ -103,10 +212,62 @@ export function savePracticeProgress({
       assignedWordIds: sanitizeIdList(assignedWordIds),
       learnedWordIds: sanitizeIdList(learnedWordIds),
       wordStatuses: sanitizeWordStatuses(wordStatuses),
+      practiceSessions: sanitizePracticeSessions(practiceSessions),
     };
     window.localStorage.setItem(PRACTICE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or privacy-mode errors safely.
+  }
+}
+
+export function loadTabNavigationState() {
+  if (typeof window === 'undefined' || !window.sessionStorage) {
+    return { page: '', level: null, uid: null };
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(TAB_STATE_STORAGE_KEY);
+    if (!raw || typeof raw !== 'string' || !raw.trim()) {
+      return { page: '', level: null, uid: null };
+    }
+
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { page: '', level: null, uid: null };
+    }
+
+    return {
+      page: typeof parsed.page === 'string' ? parsed.page.trim() : '',
+      level:
+        typeof parsed.level === 'string' && parsed.level.trim()
+          ? parsed.level.trim().toUpperCase()
+          : null,
+      uid:
+        typeof parsed.uid === 'string' && parsed.uid.trim()
+          ? parsed.uid.trim()
+          : null,
+    };
+  } catch {
+    return { page: '', level: null, uid: null };
+  }
+}
+
+export function saveTabNavigationState({ page, level, uid }) {
+  if (typeof window === 'undefined' || !window.sessionStorage) {
+    return;
+  }
+
+  try {
+    window.sessionStorage.setItem(
+      TAB_STATE_STORAGE_KEY,
+      JSON.stringify({
+        page: typeof page === 'string' ? page : '',
+        level: typeof level === 'string' && level ? level : null,
+        uid: typeof uid === 'string' && uid ? uid : null,
+      })
+    );
+  } catch {
+    // Ignore storage errors safely.
   }
 }
 
@@ -181,6 +342,12 @@ function sanitizeExamAttempt(attempt) {
       typeof attempt.examId === 'string' && attempt.examId.trim()
         ? attempt.examId.trim()
         : id,
+    practiceSessionId:
+      typeof attempt.practiceSessionId === 'string' &&
+      attempt.practiceSessionId.trim()
+        ? attempt.practiceSessionId.trim()
+        : null,
+    wordIds: sanitizeIdList(attempt.wordIds),
     level,
     completedAt,
     correctCount,
@@ -237,5 +404,142 @@ export function saveExamHistory(attempts) {
     window.localStorage.setItem(EXAM_HISTORY_STORAGE_KEY, JSON.stringify(list));
   } catch {
     // Ignore storage quota or privacy-mode errors safely.
+  }
+}
+
+function sanitizeActiveExamQuestion(question) {
+  if (!question || typeof question !== 'object' || Array.isArray(question)) {
+    return null;
+  }
+  const id = typeof question.id === 'string' ? question.id.trim() : '';
+  const word = typeof question.word === 'string' ? question.word.trim() : '';
+  const level = typeof question.level === 'string' ? question.level.trim() : '';
+  const correctChoiceId =
+    typeof question.correctChoiceId === 'string'
+      ? question.correctChoiceId.trim()
+      : '';
+  const choices = Array.isArray(question.choices)
+    ? question.choices
+        .map((c) =>
+          c && typeof c === 'object' && typeof c.id === 'string' && typeof c.text === 'string'
+            ? { id: c.id, text: c.text }
+            : null
+        )
+        .filter(Boolean)
+    : [];
+
+  if (!id || !word || !correctChoiceId || choices.length < 2) {
+    return null;
+  }
+
+  return { id, word, level, correctChoiceId, choices };
+}
+
+export function loadActiveExamProgress() {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return null;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_EXAM_STORAGE_KEY);
+    if (!raw || typeof raw !== 'string' || !raw.trim()) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+
+    const level =
+      typeof parsed.level === 'string' ? parsed.level.trim().toUpperCase() : '';
+    const questions = Array.isArray(parsed.questions)
+      ? parsed.questions.map(sanitizeActiveExamQuestion).filter(Boolean)
+      : [];
+
+    if (!level || questions.length === 0) {
+      return null;
+    }
+
+    const rawIndex = Number(parsed.currentIndex);
+    const currentIndex =
+      Number.isInteger(rawIndex) && rawIndex >= 0
+        ? Math.min(rawIndex, questions.length - 1)
+        : 0;
+
+    const submittedAnswers = {};
+    if (
+      parsed.submittedAnswers &&
+      typeof parsed.submittedAnswers === 'object' &&
+      !Array.isArray(parsed.submittedAnswers)
+    ) {
+      for (const [k, v] of Object.entries(parsed.submittedAnswers)) {
+        if (typeof v === 'boolean') {
+          submittedAnswers[k] = v;
+        }
+      }
+    }
+
+    const submittedChoices = {};
+    if (
+      parsed.submittedChoices &&
+      typeof parsed.submittedChoices === 'object' &&
+      !Array.isArray(parsed.submittedChoices)
+    ) {
+      for (const [k, v] of Object.entries(parsed.submittedChoices)) {
+        if (typeof v === 'string') {
+          submittedChoices[k] = v;
+        }
+      }
+    }
+
+    return {
+      practiceSessionId:
+        typeof parsed.practiceSessionId === 'string' &&
+        parsed.practiceSessionId.trim()
+          ? parsed.practiceSessionId.trim()
+          : null,
+      level,
+      questions,
+      currentIndex,
+      selectedChoiceId:
+        typeof parsed.selectedChoiceId === 'string' &&
+        parsed.selectedChoiceId.trim()
+          ? parsed.selectedChoiceId.trim()
+          : null,
+      isSubmitted: Boolean(parsed.isSubmitted),
+      submittedAnswers,
+      submittedChoices,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveExamProgress(state) {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+
+  try {
+    if (!state || !state.level || !Array.isArray(state.questions) || state.questions.length === 0) {
+      window.localStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(ACTIVE_EXAM_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors safely.
+  }
+}
+
+export function clearActiveExamProgress() {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+
+  try {
+    window.localStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors safely.
   }
 }
