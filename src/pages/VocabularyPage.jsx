@@ -6,7 +6,7 @@ import { joinClasses } from '../utils/navigation.js';
 
 const FILTER_LEVELS = ['ALL', ...LEVEL_OPTIONS.map((item) => item.code)];
 
-export default function VocabularyPage({ vocabularyList, onNavigate }) {
+export default function VocabularyPage({ vocabularyList }) {
   const [selectedLevel, setSelectedLevel] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState(
@@ -49,7 +49,7 @@ export default function VocabularyPage({ vocabularyList, onNavigate }) {
         </div>
 
         <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-          Browse vocabulary entries by CEFR level or search by English word and meaning. Entries added during this session appear here temporarily.
+          Browse vocabulary entries by CEFR level or search by English word and meaning.
         </p>
       </section>
 
@@ -119,10 +119,10 @@ export default function VocabularyPage({ vocabularyList, onNavigate }) {
             No matching vocabulary entries
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-600">
-            No words matched your current CEFR level filter or search text. Try clearing your filters or add a new word for this level.
+            No words matched your current CEFR level filter or search text. Try clearing your filters to view the vocabulary collection.
           </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            {hasActiveFilters && (
+          {hasActiveFilters && (
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -130,15 +130,8 @@ export default function VocabularyPage({ vocabularyList, onNavigate }) {
               >
                 Reset filters
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onNavigate('add-vocabulary')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              Add a new word
-            </button>
-          </div>
+            </div>
+          )}
         </section>
       ) : (
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">

@@ -619,15 +619,15 @@ export default function DailyPracticePage({
                   {totalLevelWordsCount === 0 ? (
                     <>
                       The current dataset does not have any words at level {selectedLevel}
-                      {levelInfo ? ` (${levelInfo.label})` : ''}. You can switch to another level or add a new word for this level.
+                      {levelInfo ? ` (${levelInfo.label})` : ''}. You can switch to another CEFR level to keep practicing.
                     </>
                   ) : eligibleWords.length === 0 ? (
                     <>
                       You have already learned or been assigned all {totalLevelWordsCount} available{' '}
                       {totalLevelWordsCount === 1 ? 'word' : 'words'} at level {selectedLevel}.
                       {reviewWords.length > 0
-                        ? ' Previously learned words are not assigned as new again. You can review them below, switch levels, or add new words.'
-                        : ' Previously learned words are not assigned as new again. You can switch to another CEFR level or add new words.'}
+                        ? ' Previously learned words are not assigned as new again. You can review them below or switch to another CEFR level.'
+                        : ' Previously learned words are not assigned as new again. You can switch to another CEFR level to continue practicing.'}
                     </>
                   ) : (
                     <>
@@ -669,13 +669,6 @@ export default function DailyPracticePage({
                 )}
               >
                 Change Level
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('add-vocabulary')}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-              >
-                Add Word
               </button>
               <button
                 type="button"

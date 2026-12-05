@@ -7,7 +7,6 @@ import DailyPracticePage from './pages/DailyPracticePage.jsx';
 import ExamPage from './pages/ExamPage.jsx';
 import VocabularyPage from './pages/VocabularyPage.jsx';
 import ExpressionsPage from './pages/ExpressionsPage.jsx';
-import AddVocabularyPage from './pages/AddVocabularyPage.jsx';
 import ArchivePage from './pages/ArchivePage.jsx';
 import AboutPage from './pages/AboutPage.jsx';
 import SignInPage from './pages/SignInPage.jsx';
@@ -43,13 +42,15 @@ function AppContent() {
   const activeScope = isAuthLoading ? null : activeUid || 'guest';
 
   const [initialTabState] = useState(() => loadTabNavigationState());
-  const [currentPage, setCurrentPage] = useState(
-    () => initialTabState.page || DEFAULT_PAGE
+  const [currentPage, setCurrentPage] = useState(() =>
+    initialTabState.page && initialTabState.page !== 'add-vocabulary'
+      ? initialTabState.page
+      : DEFAULT_PAGE
   );
   const [selectedLevel, setSelectedLevel] = useState(() =>
     initialTabState.uid === null ? initialTabState.level : null
   );
-  const [vocabularyList, setVocabularyList] = useState(initialVocabulary);
+  const vocabularyList = initialVocabulary;
   const [assignedWordIds, setAssignedWordIds] = useState([]);
   const [learnedWordIds, setLearnedWordIds] = useState([]);
   const [wordStatuses, setWordStatuses] = useState({});
@@ -110,10 +111,6 @@ function AppContent() {
     setWordStatuses(nextProgress.wordStatuses || {});
     setPracticeSessions(nextSessions);
     setExamHistory(nextHistory);
-
-    if (hydratedScope !== null) {
-      setVocabularyList(initialVocabulary);
-    }
 
     setHydratedScope(activeScope);
   }, [isAuthLoading, activeScope, activeUid, hydratedScope]);
@@ -205,10 +202,6 @@ function AppContent() {
     if (currentUser?.uid) {
       saveSelectedLevel(levelCode);
     }
-  };
-
-  const handleAddVocabulary = (newEntry) => {
-    setVocabularyList((prev) => [...prev, newEntry]);
   };
 
   const handleToggleLearnedWord = (wordId) => {
@@ -497,12 +490,7 @@ function AppContent() {
       case 'expressions':
         return <ExpressionsPage />;
       case 'vocabulary':
-        return (
-          <VocabularyPage
-            vocabularyList={vocabularyList}
-            onNavigate={handleNavigate}
-          />
-        );
+        return <VocabularyPage vocabularyList={vocabularyList} />;
       case 'archive':
         return (
           <ArchivePage
@@ -525,13 +513,6 @@ function AppContent() {
             onSetWordStatus={handleSetWordStatus}
             initialRevisionMode={true}
             onNavigate={handleNavigate}
-          />
-        );
-      case 'add-vocabulary':
-        return (
-          <AddVocabularyPage
-            vocabularyList={vocabularyList}
-            onAddVocabulary={handleAddVocabulary}
           />
         );
       case 'lesson':

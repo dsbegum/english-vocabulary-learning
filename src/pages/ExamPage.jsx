@@ -544,7 +544,7 @@ export default function ExamPage({
                 {targetWordEntries.length === 0
                   ? `There are no vocabulary entries for level ${effectiveLevel} in the current dataset.`
                   : `At least four unique English meanings are needed in the vocabulary dataset to build valid four-choice questions for level ${effectiveLevel}.`}{' '}
-                You can choose another level or add more words first.
+                You can choose another CEFR level to continue.
               </p>
             </div>
           </div>
@@ -556,13 +556,6 @@ export default function ExamPage({
               className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
               Change Level
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('add-vocabulary')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              Add Word
             </button>
             <button
               type="button"
