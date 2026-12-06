@@ -1,5 +1,6 @@
 const PRACTICE_STORAGE_KEY = 'english_vocab_practice_progress_v1';
 const EXAM_HISTORY_STORAGE_KEY = 'english_vocab_exam_history_v1';
+const ARCHIVE_EXAM_HISTORY_STORAGE_KEY = 'english_vocab_archive_exam_history_v1';
 const ACTIVE_EXAM_STORAGE_KEY = 'english_vocab_active_exam_v1';
 const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
 
@@ -300,13 +301,72 @@ function sanitizeExamAnswer(answer) {
       typeof answer.questionId === 'string' && answer.questionId.trim()
         ? answer.questionId.trim()
         : `q-${word.toLowerCase()}`,
+    wordId: typeof answer.wordId === 'string' ? answer.wordId.trim() : '',
     word,
     level: typeof answer.level === 'string' ? answer.level.trim() : '',
+    questionType:
+      answer.questionType === 'fill-in-the-blank'
+        ? 'fill-in-the-blank'
+        : 'one-word-substitution',
+    prompt: typeof answer.prompt === 'string' ? answer.prompt : '',
     selectedAnswer:
       typeof answer.selectedAnswer === 'string' ? answer.selectedAnswer : '',
     correctAnswer:
       typeof answer.correctAnswer === 'string' ? answer.correctAnswer : '',
+    definition: typeof answer.definition === 'string' ? answer.definition : '',
+    banglaMeaning:
+      typeof answer.banglaMeaning === 'string' ? answer.banglaMeaning : '',
     isCorrect: Boolean(answer.isCorrect),
+  };
+}
+
+function sanitizeMatchingAnswer(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+
+  const word = typeof item.word === 'string' ? item.word.trim() : '';
+  if (!word) {
+    return null;
+  }
+
+  return {
+    wordId: typeof item.wordId === 'string' ? item.wordId.trim() : '',
+    word,
+    partOfSpeech:
+      typeof item.partOfSpeech === 'string' ? item.partOfSpeech.trim() : '',
+    level: typeof item.level === 'string' ? item.level.trim() : '',
+    selectedDefinition:
+      typeof item.selectedDefinition === 'string' ? item.selectedDefinition : '',
+    selectedBanglaMeaning:
+      typeof item.selectedBanglaMeaning === 'string'
+        ? item.selectedBanglaMeaning
+        : '',
+    correctDefinition:
+      typeof item.correctDefinition === 'string' ? item.correctDefinition : '',
+    correctBanglaMeaning:
+      typeof item.correctBanglaMeaning === 'string'
+        ? item.correctBanglaMeaning
+        : '',
+    isCorrect: Boolean(item.isCorrect),
+  };
+}
+
+function sanitizeRevisionWord(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+  const word = typeof item.word === 'string' ? item.word.trim() : '';
+  if (!word) {
+    return null;
+  }
+  return {
+    wordId: typeof item.wordId === 'string' ? item.wordId.trim() : '',
+    word,
+    level: typeof item.level === 'string' ? item.level.trim() : '',
+    definition: typeof item.definition === 'string' ? item.definition : '',
+    banglaMeaning:
+      typeof item.banglaMeaning === 'string' ? item.banglaMeaning : '',
   };
 }
 
@@ -345,8 +405,14 @@ function sanitizeExamAttempt(attempt) {
   const answers = Array.isArray(attempt.answers)
     ? attempt.answers.map(sanitizeExamAnswer).filter(Boolean)
     : [];
+  const matchingAnswers = Array.isArray(attempt.matchingAnswers)
+    ? attempt.matchingAnswers.map(sanitizeMatchingAnswer).filter(Boolean)
+    : [];
+  const wordsNeedingRevision = Array.isArray(attempt.wordsNeedingRevision)
+    ? attempt.wordsNeedingRevision.map(sanitizeRevisionWord).filter(Boolean)
+    : [];
 
-  return {
+  const sanitized = {
     id,
     examId:
       typeof attempt.examId === 'string' && attempt.examId.trim()
@@ -364,17 +430,37 @@ function sanitizeExamAttempt(attempt) {
     incorrectCount,
     totalQuestions,
     scorePercentage,
+    part1TimedOut: Boolean(attempt.part1TimedOut),
+    part2TimedOut: Boolean(attempt.part2TimedOut),
     answers,
+    matchingAnswers,
+    wordsNeedingRevision,
   };
+
+  if (
+    Number.isFinite(Number(attempt.part1Total)) &&
+    Number(attempt.part1Total) >= 0 &&
+    Number.isFinite(Number(attempt.part2Total)) &&
+    Number(attempt.part2Total) >= 0
+  ) {
+    sanitized.part1Correct = Number(attempt.part1Correct) || 0;
+    sanitized.part1Total = Number(attempt.part1Total) || 0;
+    sanitized.part1Percentage = Number(attempt.part1Percentage) || 0;
+    sanitized.part2Correct = Number(attempt.part2Correct) || 0;
+    sanitized.part2Total = Number(attempt.part2Total) || 0;
+    sanitized.part2Percentage = Number(attempt.part2Percentage) || 0;
+  }
+
+  return sanitized;
 }
 
-export function loadExamHistory(uid = null) {
+function loadAttemptListByKey(baseKey, uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return [];
   }
 
   try {
-    const storageKey = getScopedStorageKey(EXAM_HISTORY_STORAGE_KEY, uid);
+    const storageKey = getScopedStorageKey(baseKey, uid);
     const raw = window.localStorage.getItem(storageKey);
     if (!raw || typeof raw !== 'string' || !raw.trim()) {
       return [];
@@ -403,13 +489,13 @@ export function loadExamHistory(uid = null) {
   }
 }
 
-export function saveExamHistory(attempts, uid = null) {
+function saveAttemptListByKey(baseKey, attempts, uid = null) {
   if (typeof window === 'undefined' || !window.localStorage) {
     return;
   }
 
   try {
-    const storageKey = getScopedStorageKey(EXAM_HISTORY_STORAGE_KEY, uid);
+    const storageKey = getScopedStorageKey(baseKey, uid);
     const list = Array.isArray(attempts)
       ? attempts.map(sanitizeExamAttempt).filter(Boolean)
       : [];
@@ -417,6 +503,22 @@ export function saveExamHistory(attempts, uid = null) {
   } catch {
     // Ignore storage quota or privacy-mode errors safely.
   }
+}
+
+export function loadExamHistory(uid = null) {
+  return loadAttemptListByKey(EXAM_HISTORY_STORAGE_KEY, uid);
+}
+
+export function saveExamHistory(attempts, uid = null) {
+  saveAttemptListByKey(EXAM_HISTORY_STORAGE_KEY, attempts, uid);
+}
+
+export function loadArchiveExamHistory(uid = null) {
+  return loadAttemptListByKey(ARCHIVE_EXAM_HISTORY_STORAGE_KEY, uid);
+}
+
+export function saveArchiveExamHistory(attempts, uid = null) {
+  saveAttemptListByKey(ARCHIVE_EXAM_HISTORY_STORAGE_KEY, attempts, uid);
 }
 
 function sanitizeActiveExamQuestion(question) {
@@ -434,7 +536,11 @@ function sanitizeActiveExamQuestion(question) {
     ? question.choices
         .map((c) =>
           c && typeof c === 'object' && typeof c.id === 'string' && typeof c.text === 'string'
-            ? { id: c.id, text: c.text }
+            ? {
+                id: c.id,
+                wordId: typeof c.wordId === 'string' ? c.wordId : '',
+                text: c.text,
+              }
             : null
         )
         .filter(Boolean)
@@ -444,7 +550,64 @@ function sanitizeActiveExamQuestion(question) {
     return null;
   }
 
-  return { id, word, level, correctChoiceId, choices };
+  return {
+    id,
+    wordId: typeof question.wordId === 'string' ? question.wordId.trim() : '',
+    word,
+    partOfSpeech:
+      typeof question.partOfSpeech === 'string' ? question.partOfSpeech.trim() : '',
+    level,
+    questionType:
+      question.questionType === 'fill-in-the-blank'
+        ? 'fill-in-the-blank'
+        : 'one-word-substitution',
+    prompt: typeof question.prompt === 'string' ? question.prompt : '',
+    definition: typeof question.definition === 'string' ? question.definition : '',
+    banglaMeaning:
+      typeof question.banglaMeaning === 'string' ? question.banglaMeaning : '',
+    example: typeof question.example === 'string' ? question.example : '',
+    correctChoiceId,
+    choices,
+  };
+}
+
+function sanitizeMatchingLeftItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+  const wordId = typeof item.wordId === 'string' ? item.wordId.trim() : '';
+  const word = typeof item.word === 'string' ? item.word.trim() : '';
+  if (!wordId || !word) {
+    return null;
+  }
+  return {
+    wordId,
+    word,
+    partOfSpeech:
+      typeof item.partOfSpeech === 'string' ? item.partOfSpeech.trim() : '',
+    level: typeof item.level === 'string' ? item.level.trim() : '',
+  };
+}
+
+function sanitizeMatchingRightItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+  const optionId = typeof item.optionId === 'string' ? item.optionId.trim() : '';
+  const correctWordId =
+    typeof item.correctWordId === 'string' ? item.correctWordId.trim() : '';
+  const definition =
+    typeof item.definition === 'string' ? item.definition.trim() : '';
+  if (!optionId || !correctWordId || !definition) {
+    return null;
+  }
+  return {
+    optionId,
+    correctWordId,
+    definition,
+    banglaMeaning:
+      typeof item.banglaMeaning === 'string' ? item.banglaMeaning.trim() : '',
+  };
 }
 
 export function loadActiveExamProgress(uid = null) {
@@ -506,6 +669,36 @@ export function loadActiveExamProgress(uid = null) {
       }
     }
 
+    const matchingLeft = Array.isArray(parsed.matchingLeft)
+      ? parsed.matchingLeft.map(sanitizeMatchingLeftItem).filter(Boolean)
+      : [];
+    const matchingRight = Array.isArray(parsed.matchingRight)
+      ? parsed.matchingRight.map(sanitizeMatchingRightItem).filter(Boolean)
+      : [];
+
+    const matchesByWordId = {};
+    if (
+      parsed.matchesByWordId &&
+      typeof parsed.matchesByWordId === 'object' &&
+      !Array.isArray(parsed.matchesByWordId)
+    ) {
+      for (const [k, v] of Object.entries(parsed.matchesByWordId)) {
+        if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+          matchesByWordId[k] = v.trim();
+        }
+      }
+    }
+
+    const phase = parsed.phase === 'part2' ? 'part2' : 'part1';
+    const part1EndsAt =
+      Number.isFinite(Number(parsed.part1EndsAt)) && Number(parsed.part1EndsAt) > 0
+        ? Number(parsed.part1EndsAt)
+        : null;
+    const part2EndsAt =
+      Number.isFinite(Number(parsed.part2EndsAt)) && Number(parsed.part2EndsAt) > 0
+        ? Number(parsed.part2EndsAt)
+        : null;
+
     return {
       practiceSessionId:
         typeof parsed.practiceSessionId === 'string' &&
@@ -513,6 +706,7 @@ export function loadActiveExamProgress(uid = null) {
           ? parsed.practiceSessionId.trim()
           : null,
       level,
+      phase,
       questions,
       currentIndex,
       selectedChoiceId:
@@ -523,6 +717,12 @@ export function loadActiveExamProgress(uid = null) {
       isSubmitted: Boolean(parsed.isSubmitted),
       submittedAnswers,
       submittedChoices,
+      matchingLeft,
+      matchingRight,
+      matchesByWordId,
+      part1EndsAt,
+      part2EndsAt,
+      part1TimedOut: Boolean(parsed.part1TimedOut),
     };
   } catch {
     return null;

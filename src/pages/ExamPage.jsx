@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -7,24 +8,34 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   History,
   Info,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
+import ExamResultsBreakdown from '../components/ExamResultsBreakdown.jsx';
+import WordMatchingPanel from '../components/WordMatchingPanel.jsx';
 import { LEVEL_OPTIONS } from '../data/appConfig.js';
+import {
+  DAILY_EXAM_PART1_SECONDS,
+  DAILY_EXAM_PART2_SECONDS,
+  buildPart2Matching,
+  buildTwoPartExam,
+  evaluateTwoPartExam,
+  formatCountdown,
+} from '../utils/examUtils.js';
 import {
   clearActiveExamProgress,
   loadActiveExamProgress,
   saveActiveExamProgress,
 } from '../utils/practiceStorage.js';
-import {
-  buildExamQuestionsForWords,
-  getDailyPracticeVocabulary,
-} from '../utils/vocabularyUtils.js';
+import { getDailyPracticeVocabulary } from '../utils/vocabularyUtils.js';
 import { joinClasses } from '../utils/navigation.js';
 
 const EXAM_LIMIT = 5;
+const PART_1_DURATION_MS = DAILY_EXAM_PART1_SECONDS * 1000;
+const PART_2_DURATION_MS = DAILY_EXAM_PART2_SECONDS * 1000;
 
 function formatExamDate(isoString) {
   try {
@@ -43,15 +54,15 @@ function formatExamDate(isoString) {
 
 function getEncouragingMessage(scorePercentage) {
   if (scorePercentage === 100) {
-    return 'Excellent work! You matched every word accurately.';
+    return 'Excellent work! You mastered both the vocabulary questions and word matching.';
   }
   if (scorePercentage >= 70) {
-    return 'Great job! You have a strong grasp of these words.';
+    return 'Great job! You have a strong grasp of these words across both parts.';
   }
   if (scorePercentage >= 40) {
-    return 'Good effort! A quick review will make these words even more familiar.';
+    return 'Good effort! Review any missed words below to strengthen your recall.';
   }
-  return 'Nice try! Every practice round builds familiarity—take another round whenever you are ready.';
+  return 'Nice try! Every attempt builds familiarity—review the meanings below and retry whenever you are ready.';
 }
 
 export default function ExamPage({
@@ -117,7 +128,12 @@ export default function ExamPage({
       }
     }
     return pendingExamSession || fallbackCompletedSession || null;
-  }, [lockedSessionId, practiceSessions, pendingExamSession, fallbackCompletedSession]);
+  }, [
+    lockedSessionId,
+    practiceSessions,
+    pendingExamSession,
+    fallbackCompletedSession,
+  ]);
 
   const effectiveLevel =
     targetSession?.level ||
@@ -143,9 +159,33 @@ export default function ExamPage({
     return [];
   }, [targetSession, effectiveLevel, vocabularyList]);
 
+  const otherSessionWordIds = useMemo(() => {
+    const ids = new Set();
+    for (const session of practiceSessions) {
+      if (targetSession && session.id === targetSession.id) {
+        continue;
+      }
+      for (const wordId of session.wordIds || []) {
+        ids.add(wordId);
+      }
+    }
+    return ids;
+  }, [practiceSessions, targetSession]);
+
+  const distractorPool = useMemo(() => {
+    const nonOtherSession = vocabularyList.filter(
+      (entry) => !otherSessionWordIds.has(entry.id)
+    );
+    const otherSession = vocabularyList.filter((entry) =>
+      otherSessionWordIds.has(entry.id)
+    );
+    return [...nonOtherSession, ...otherSession];
+  }, [vocabularyList, otherSessionWordIds]);
+
   const targetSessionId = targetSession?.id || null;
   const didMatchSavedExam = Boolean(
     initialSavedExam &&
+      initialSavedExam.matchingLeft?.length > 0 &&
       ((targetSessionId &&
         initialSavedExam.practiceSessionId === targetSessionId) ||
         (!targetSessionId &&
@@ -153,20 +193,55 @@ export default function ExamPage({
           initialSavedExam.level === effectiveLevel))
   );
 
-  const [questions, setQuestions] = useState(() => {
+  const buildInitialExamBundle = () => {
     if (didMatchSavedExam && initialSavedExam?.questions?.length > 0) {
-      return initialSavedExam.questions;
+      return {
+        questions: initialSavedExam.questions,
+        matchingLeft: initialSavedExam.matchingLeft,
+        matchingRight: initialSavedExam.matchingRight,
+        wordDetails: targetWordEntries.map((entry) => ({
+          wordId: entry.id,
+          word: entry.word,
+          partOfSpeech: entry.partOfSpeech || '',
+          level: entry.level || '',
+          definition: entry.definition || '',
+          banglaMeaning: entry.banglaMeaning || '',
+          example: entry.example || '',
+        })),
+      };
     }
-    if (targetWordEntries.length > 0) {
-      return buildExamQuestionsForWords(
-        targetWordEntries,
-        vocabularyList,
-        effectiveLevel
-      );
-    }
-    return [];
-  });
 
+    if (targetWordEntries.length > 0) {
+      const previousAttempt = targetSessionId
+        ? examHistory.find((item) => item.practiceSessionId === targetSessionId) ||
+          null
+        : null;
+      return buildTwoPartExam({
+        targetEntries: targetWordEntries,
+        distractorPool,
+        previousAttempt,
+      });
+    }
+
+    return {
+      questions: [],
+      matchingLeft: [],
+      matchingRight: [],
+      wordDetails: [],
+    };
+  };
+
+  const [initialBundle] = useState(buildInitialExamBundle);
+  const [questions, setQuestions] = useState(initialBundle.questions);
+  const [matchingLeft, setMatchingLeft] = useState(initialBundle.matchingLeft);
+  const [matchingRight, setMatchingRight] = useState(initialBundle.matchingRight);
+
+  const [phase, setPhase] = useState(() => {
+    if (didMatchSavedExam) {
+      return initialSavedExam.phase === 'part2' ? 'part2' : 'part1';
+    }
+    return 'part1';
+  });
   const [currentIndex, setCurrentIndex] = useState(() =>
     didMatchSavedExam ? initialSavedExam?.currentIndex || 0 : 0
   );
@@ -182,13 +257,45 @@ export default function ExamPage({
   const [submittedChoices, setSubmittedChoices] = useState(() =>
     didMatchSavedExam ? initialSavedExam?.submittedChoices || {} : {}
   );
-  const [isFinished, setIsFinished] = useState(false);
+  const [matchesByWordId, setMatchesByWordId] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.matchesByWordId || {} : {}
+  );
+  const [part1EndsAt, setPart1EndsAt] = useState(() => {
+    if (didMatchSavedExam && initialSavedExam?.part1EndsAt) {
+      return initialSavedExam.part1EndsAt;
+    }
+    return initialBundle.questions.length > 0
+      ? Date.now() + PART_1_DURATION_MS
+      : null;
+  });
+  const [part2EndsAt, setPart2EndsAt] = useState(() =>
+    didMatchSavedExam ? initialSavedExam?.part2EndsAt || null : null
+  );
+  const [part1TimedOut, setPart1TimedOut] = useState(() =>
+    didMatchSavedExam ? Boolean(initialSavedExam?.part1TimedOut) : false
+  );
+  const [completedResult, setCompletedResult] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const prevExamContextRef = useRef(
     `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`
   );
   const usedSavedExamRef = useRef(didMatchSavedExam);
   const hasSubmittedAttemptRef = useRef(false);
+
+  const wordDetails = useMemo(
+    () =>
+      targetWordEntries.map((entry) => ({
+        wordId: entry.id,
+        word: entry.word,
+        partOfSpeech: entry.partOfSpeech || '',
+        level: entry.level || '',
+        definition: entry.definition || '',
+        banglaMeaning: entry.banglaMeaning || '',
+        example: entry.example || '',
+      })),
+    [targetWordEntries]
+  );
 
   useEffect(() => {
     const nextContext = `${targetSessionId || 'none'}::${effectiveLevel || 'none'}`;
@@ -200,6 +307,7 @@ export default function ExamPage({
     if (
       usedSavedExamRef.current &&
       initialSavedExam &&
+      initialSavedExam.matchingLeft?.length > 0 &&
       ((targetSessionId &&
         initialSavedExam.practiceSessionId === targetSessionId) ||
         (!targetSessionId && initialSavedExam.level === effectiveLevel))
@@ -207,29 +315,50 @@ export default function ExamPage({
       return;
     }
 
-    const nextQuestions =
+    const previousAttempt = targetSessionId
+      ? examHistory.find((item) => item.practiceSessionId === targetSessionId) ||
+        null
+      : null;
+    const nextBundle =
       targetWordEntries.length > 0
-        ? buildExamQuestionsForWords(
-            targetWordEntries,
-            vocabularyList,
-            effectiveLevel
-          )
-        : [];
+        ? buildTwoPartExam({
+            targetEntries: targetWordEntries,
+            distractorPool,
+            previousAttempt,
+          })
+        : {
+            questions: [],
+            matchingLeft: [],
+            matchingRight: [],
+          };
+
     hasSubmittedAttemptRef.current = false;
-    setQuestions(nextQuestions);
+    setQuestions(nextBundle.questions);
+    setMatchingLeft(nextBundle.matchingLeft);
+    setMatchingRight(nextBundle.matchingRight);
+    setPhase('part1');
     setCurrentIndex(0);
     setSelectedChoiceId(null);
     setIsSubmitted(false);
     setSubmittedAnswers({});
     setSubmittedChoices({});
-    setIsFinished(false);
+    setMatchesByWordId({});
+    setPart1EndsAt(
+      nextBundle.questions.length > 0 ? Date.now() + PART_1_DURATION_MS : null
+    );
+    setPart2EndsAt(null);
+    setPart1TimedOut(false);
+    setCompletedResult(null);
   }, [
     targetSessionId,
     effectiveLevel,
     targetWordEntries,
-    vocabularyList,
+    distractorPool,
+    examHistory,
     initialSavedExam,
   ]);
+
+  const isFinished = phase === 'results';
 
   useEffect(() => {
     if (isFinished || !effectiveLevel || questions.length === 0) {
@@ -239,12 +368,19 @@ export default function ExamPage({
       {
         practiceSessionId: targetSessionId,
         level: effectiveLevel,
+        phase,
         questions,
         currentIndex,
         selectedChoiceId,
         isSubmitted,
         submittedAnswers,
         submittedChoices,
+        matchingLeft,
+        matchingRight,
+        matchesByWordId,
+        part1EndsAt,
+        part2EndsAt,
+        part1TimedOut,
       },
       storageUid
     );
@@ -252,14 +388,168 @@ export default function ExamPage({
     isFinished,
     targetSessionId,
     effectiveLevel,
+    phase,
     questions,
     currentIndex,
     selectedChoiceId,
     isSubmitted,
     submittedAnswers,
     submittedChoices,
+    matchingLeft,
+    matchingRight,
+    matchesByWordId,
+    part1EndsAt,
+    part2EndsAt,
+    part1TimedOut,
     storageUid,
   ]);
+
+  const safeIndex =
+    questions.length > 0 ? Math.min(currentIndex, questions.length - 1) : 0;
+  const currentQuestion = questions[safeIndex] || null;
+  const isLastQuestion = safeIndex >= questions.length - 1;
+  const isCorrectSelection =
+    isSubmitted &&
+    currentQuestion &&
+    selectedChoiceId === currentQuestion.correctChoiceId;
+
+  const finalizeExam = useCallback(
+    ({ part2Expired = false, overridePart1TimedOut = null } = {}) => {
+      if (hasSubmittedAttemptRef.current || questions.length === 0) {
+        return;
+      }
+      hasSubmittedAttemptRef.current = true;
+
+      const resolvedPart1TimedOut =
+        overridePart1TimedOut !== null ? overridePart1TimedOut : part1TimedOut;
+
+      const evaluation = evaluateTwoPartExam({
+        questions,
+        submittedChoices,
+        matchingLeft,
+        matchingRight,
+        matchesByWordId,
+        wordDetails,
+      });
+
+      const timestamp = Date.now();
+      const levelSlug = (effectiveLevel || 'general').toLowerCase();
+      const randomSuffix = Math.random().toString(36).slice(2, 6);
+      const attemptId = `attempt-${levelSlug}-${timestamp}-${randomSuffix}`;
+      const examId = targetSession
+        ? `exam-${targetSession.id}`
+        : `exam-${levelSlug}-${timestamp}`;
+
+      const attemptPayload = {
+        id: attemptId,
+        examId,
+        practiceSessionId: targetSession ? targetSession.id : null,
+        wordIds: targetWordEntries.map((word) => word.id),
+        level: effectiveLevel,
+        completedAt: new Date(timestamp).toISOString(),
+        ...evaluation,
+        part1TimedOut: resolvedPart1TimedOut,
+        part2TimedOut: part2Expired,
+      };
+
+      if (onSaveExamAttempt && effectiveLevel) {
+        onSaveExamAttempt(attemptPayload);
+      }
+
+      clearActiveExamProgress(storageUid);
+      setCompletedResult(attemptPayload);
+      setPhase('results');
+      setSelectedChoiceId(null);
+      setIsSubmitted(false);
+    },
+    [
+      questions,
+      submittedChoices,
+      matchingLeft,
+      matchingRight,
+      matchesByWordId,
+      wordDetails,
+      effectiveLevel,
+      targetSession,
+      targetWordEntries,
+      part1TimedOut,
+      onSaveExamAttempt,
+      storageUid,
+    ]
+  );
+
+  // Live countdown ticker
+  useEffect(() => {
+    if (isFinished || questions.length === 0 || !effectiveLevel) {
+      return undefined;
+    }
+
+    setNowMs(Date.now());
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+
+    return () => window.clearInterval(intervalId);
+  }, [isFinished, questions.length, effectiveLevel]);
+
+  // Automatic Part 1 -> Part 2 timeout handling
+  useEffect(() => {
+    if (
+      phase !== 'part1' ||
+      !part1EndsAt ||
+      questions.length === 0 ||
+      nowMs < part1EndsAt
+    ) {
+      return;
+    }
+
+    if (!isSubmitted && selectedChoiceId && currentQuestion) {
+      const isCorrect = selectedChoiceId === currentQuestion.correctChoiceId;
+      setSubmittedAnswers((prev) => ({
+        ...prev,
+        [currentQuestion.id]: isCorrect,
+      }));
+      setSubmittedChoices((prev) => ({
+        ...prev,
+        [currentQuestion.id]: selectedChoiceId,
+      }));
+    }
+
+    setPart1TimedOut(true);
+    setSelectedChoiceId(null);
+    setIsSubmitted(false);
+    setPart2EndsAt((prev) => prev || Date.now() + PART_2_DURATION_MS);
+    setPhase('part2');
+  }, [
+    phase,
+    part1EndsAt,
+    questions.length,
+    nowMs,
+    isSubmitted,
+    selectedChoiceId,
+    currentQuestion,
+  ]);
+
+  // Automatic Part 2 timeout submission
+  useEffect(() => {
+    if (
+      phase !== 'part2' ||
+      !part2EndsAt ||
+      questions.length === 0 ||
+      nowMs < part2EndsAt
+    ) {
+      return;
+    }
+
+    finalizeExam({ part2Expired: true });
+  }, [phase, part2EndsAt, questions.length, nowMs, finalizeExam]);
+
+  const part1RemainingSeconds = part1EndsAt
+    ? Math.max(0, Math.ceil((part1EndsAt - nowMs) / 1000))
+    : DAILY_EXAM_PART1_SECONDS;
+  const part2RemainingSeconds = part2EndsAt
+    ? Math.max(0, Math.ceil((part2EndsAt - nowMs) / 1000))
+    : DAILY_EXAM_PART2_SECONDS;
 
   const sessionNumber = useMemo(() => {
     if (!targetSession) {
@@ -271,25 +561,6 @@ export default function ExamPage({
     const idx = levelSessions.findIndex((s) => s.id === targetSession.id);
     return idx >= 0 ? idx + 1 : null;
   }, [targetSession, practiceSessions]);
-
-  const safeIndex =
-    questions.length > 0 ? Math.min(currentIndex, questions.length - 1) : 0;
-  const currentQuestion = questions[safeIndex] || null;
-  const isLastQuestion = safeIndex >= questions.length - 1;
-  const isCorrectSelection =
-    isSubmitted &&
-    currentQuestion &&
-    selectedChoiceId === currentQuestion.correctChoiceId;
-
-  const totalQuestions = questions.length;
-  const correctCount = questions.filter(
-    (question) => submittedAnswers[question.id] === true
-  ).length;
-  const incorrectCount = questions.filter(
-    (question) => submittedAnswers[question.id] === false
-  ).length;
-  const scorePercentage =
-    totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
 
   const handleSelectChoice = (choiceId) => {
     if (isSubmitted) {
@@ -321,57 +592,23 @@ export default function ExamPage({
     }
 
     if (isLastQuestion) {
-      if (hasSubmittedAttemptRef.current) {
-        return;
-      }
-      hasSubmittedAttemptRef.current = true;
+      const nextMatching =
+        matchingLeft.length > 0 && matchingRight.length > 0
+          ? { matchingLeft, matchingRight }
+          : buildPart2Matching({ targetEntries: targetWordEntries });
 
-      if (onSaveExamAttempt && effectiveLevel && questions.length > 0) {
-        const timestamp = Date.now();
-        const levelSlug = effectiveLevel.toLowerCase();
-        const randomSuffix = Math.random().toString(36).slice(2, 6);
-        const attemptId = `attempt-${levelSlug}-${timestamp}-${randomSuffix}`;
-        const examId = targetSession
-          ? `exam-${targetSession.id}`
-          : `exam-${levelSlug}-${timestamp}`;
-
-        const answers = questions.map((question) => {
-          const chosenId = submittedChoices[question.id] || '';
-          const selectedChoice = question.choices.find(
-            (choice) => choice.id === chosenId
-          );
-          const correctChoice = question.choices.find(
-            (choice) => choice.id === question.correctChoiceId
-          );
-          return {
-            questionId: question.id,
-            word: question.word,
-            level: question.level,
-            selectedAnswer: selectedChoice ? selectedChoice.text : '',
-            correctAnswer: correctChoice ? correctChoice.text : '',
-            isCorrect: chosenId === question.correctChoiceId,
-          };
-        });
-
-        onSaveExamAttempt({
-          id: attemptId,
-          examId,
-          practiceSessionId: targetSession ? targetSession.id : null,
-          wordIds: targetWordEntries.map((word) => word.id),
-          level: effectiveLevel,
-          completedAt: new Date(timestamp).toISOString(),
-          correctCount,
-          incorrectCount,
-          totalQuestions,
-          scorePercentage,
-          answers,
-        });
+      if (matchingLeft.length === 0) {
+        setMatchingLeft(nextMatching.matchingLeft);
+        setMatchingRight(nextMatching.matchingRight);
       }
 
-      clearActiveExamProgress(storageUid);
-      setIsFinished(true);
+      setPhase('part2');
+      setPart2EndsAt(Date.now() + PART_2_DURATION_MS);
       setSelectedChoiceId(null);
       setIsSubmitted(false);
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       return;
     }
 
@@ -397,6 +634,11 @@ export default function ExamPage({
         ? getDailyPracticeVocabulary(nextLevel, vocabularyList, EXAM_LIMIT)
         : [];
 
+    const previousAttempt = nextSessionId
+      ? examHistory.find((item) => item.practiceSessionId === nextSessionId) ||
+        null
+      : examHistory[0] || null;
+
     clearActiveExamProgress(storageUid);
     usedSavedExamRef.current = false;
     hasSubmittedAttemptRef.current = false;
@@ -405,18 +647,52 @@ export default function ExamPage({
       prevExamContextRef.current = `${nextSessionId}::${nextLevel || 'none'}`;
     }
 
-    const refreshedQuestions =
-      nextEntries.length > 0
-        ? buildExamQuestionsForWords(nextEntries, vocabularyList, nextLevel)
-        : [];
+    const nextOtherSessionIds = new Set();
+    for (const session of practiceSessions) {
+      if (nextSessionId && session.id === nextSessionId) {
+        continue;
+      }
+      for (const wordId of session.wordIds || []) {
+        nextOtherSessionIds.add(wordId);
+      }
+    }
+    const nextPool = [
+      ...vocabularyList.filter((entry) => !nextOtherSessionIds.has(entry.id)),
+      ...vocabularyList.filter((entry) => nextOtherSessionIds.has(entry.id)),
+    ];
 
-    setQuestions(refreshedQuestions);
+    const refreshedBundle =
+      nextEntries.length > 0
+        ? buildTwoPartExam({
+            targetEntries: nextEntries,
+            distractorPool: nextPool,
+            previousAttempt,
+          })
+        : {
+            questions: [],
+            matchingLeft: [],
+            matchingRight: [],
+          };
+
+    setQuestions(refreshedBundle.questions);
+    setMatchingLeft(refreshedBundle.matchingLeft);
+    setMatchingRight(refreshedBundle.matchingRight);
+    setPhase('part1');
     setCurrentIndex(0);
     setSelectedChoiceId(null);
     setIsSubmitted(false);
     setSubmittedAnswers({});
     setSubmittedChoices({});
-    setIsFinished(false);
+    setMatchesByWordId({});
+    setPart1EndsAt(
+      refreshedBundle.questions.length > 0
+        ? Date.now() + PART_1_DURATION_MS
+        : null
+    );
+    setPart2EndsAt(null);
+    setPart1TimedOut(false);
+    setCompletedResult(null);
+    setNowMs(Date.now());
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -444,11 +720,45 @@ export default function ExamPage({
           </div>
 
           {effectiveLevel && questions.length > 0 && (
-            <span className="font-medium text-slate-700 tabular-nums">
-              {isFinished
-                ? `Completed · ${questions.length} of ${questions.length}`
-                : `Question ${safeIndex + 1} of ${questions.length}`}
-            </span>
+            <div className="flex items-center gap-3 tabular-nums">
+              {phase === 'part1' && (
+                <span
+                  aria-label={`Part 1 time remaining: ${formatCountdown(part1RemainingSeconds)}`}
+                  className={joinClasses(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold',
+                    part1RemainingSeconds <= 60
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  )}
+                >
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Part 1 · {formatCountdown(part1RemainingSeconds)}</span>
+                </span>
+              )}
+
+              {phase === 'part2' && (
+                <span
+                  aria-label={`Part 2 time remaining: ${formatCountdown(part2RemainingSeconds)}`}
+                  className={joinClasses(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold',
+                    part2RemainingSeconds <= 30
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  )}
+                >
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Part 2 · {formatCountdown(part2RemainingSeconds)}</span>
+                </span>
+              )}
+
+              <span className="font-medium text-slate-700">
+                {isFinished
+                  ? 'Completed · Part 1 & Part 2'
+                  : phase === 'part2'
+                    ? `Part 2 of 2 · Matching (${matchingLeft.length} pairs)`
+                    : `Part 1 of 2 · Question ${safeIndex + 1} of ${questions.length}`}
+              </span>
+            </div>
           )}
         </div>
 
@@ -460,18 +770,16 @@ export default function ExamPage({
         </h1>
 
         <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-          {targetSession
-            ? 'Choose the English meaning that best matches each word from your practice session.'
-            : 'Choose the English meaning that best matches each word from your selected CEFR level.'}
+          {phase === 'part2'
+            ? 'Part 2: Match each vocabulary word on the left with its English definition and Bangla meaning on the right.'
+            : targetSession
+              ? 'Complete Part 1 (vocabulary questions, 5 min) and Part 2 (word matching, 2 min) using the words from your practice session.'
+              : 'Complete Part 1 (vocabulary questions, 5 min) and Part 2 (word matching, 2 min) from your selected CEFR level.'}
         </p>
 
-        {effectiveLevel && questions.length > 0 && (
+        {effectiveLevel && questions.length > 0 && phase === 'part1' && (
           <div
-            aria-label={
-              isFinished
-                ? `Exam finished: ${questions.length} of ${questions.length} questions answered`
-                : `Exam progress: question ${safeIndex + 1} of ${questions.length}`
-            }
+            aria-label={`Part 1 progress: question ${safeIndex + 1} of ${questions.length}`}
             className="grid gap-2 pt-2"
             style={{
               gridTemplateColumns: `repeat(${questions.length}, minmax(0, 1fr))`,
@@ -482,7 +790,7 @@ export default function ExamPage({
                 key={question.id}
                 className={joinClasses(
                   'h-1.5 rounded-full transition-colors duration-150',
-                  isFinished || index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
+                  index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
                 )}
               />
             ))}
@@ -504,7 +812,7 @@ export default function ExamPage({
                 No CEFR level selected yet
               </h2>
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">
-                Select a CEFR level first or complete a practice session so we can prepare multiple-choice questions for your exam.
+                Select a CEFR level first or complete a practice session so we can prepare your two-part vocabulary exam.
               </p>
             </div>
           </div>
@@ -543,7 +851,7 @@ export default function ExamPage({
               <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-600">
                 {targetWordEntries.length === 0
                   ? `There are no vocabulary entries for level ${effectiveLevel} in the current dataset.`
-                  : `At least four unique English meanings are needed in the vocabulary dataset to build valid four-choice questions for level ${effectiveLevel}.`}{' '}
+                  : `At least four unique vocabulary words are needed in the dataset to build valid four-choice questions for level ${effectiveLevel}.`}{' '}
                 You can choose another CEFR level to continue.
               </p>
             </div>
@@ -567,10 +875,10 @@ export default function ExamPage({
             </button>
           </div>
         </section>
-      ) : isFinished ? (
+      ) : isFinished && completedResult ? (
         <section
           aria-live="polite"
-          className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
+          className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6"
         >
           <div className="flex items-start gap-4">
             <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
@@ -581,63 +889,26 @@ export default function ExamPage({
                 Exam Results
               </h2>
               <p className="mt-2 max-w-xl text-base leading-relaxed text-slate-600">
-                {getEncouragingMessage(scorePercentage)}
+                {getEncouragingMessage(completedResult.scorePercentage)}
+              </p>
+              <p className="mt-2 text-sm text-slate-600">
+                CEFR level:{' '}
+                <span className="font-semibold text-slate-800">
+                  {effectiveLevel}
+                  {levelInfo ? ` — ${levelInfo.label}` : ''}
+                </span>
+                {sessionNumber ? ` · Practice Session #${sessionNumber}` : ''}
               </p>
             </div>
           </div>
 
-          <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-slate-100 py-5 sm:grid-cols-4">
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                Score
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-teal-800 tabular-nums sm:text-3xl">
-                {scorePercentage}%
-              </dd>
-            </div>
-
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                Correct
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums sm:text-3xl">
-                {correctCount}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                Incorrect
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums sm:text-3xl">
-                {incorrectCount}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                Total questions
-              </dt>
-              <dd className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums sm:text-3xl">
-                {totalQuestions}
-              </dd>
-            </div>
-          </dl>
-
-          <p className="mt-4 text-sm text-slate-600">
-            CEFR level:{' '}
-            <span className="font-semibold text-slate-800">
-              {effectiveLevel}
-              {levelInfo ? ` — ${levelInfo.label}` : ''}
-            </span>
-            {sessionNumber ? ` · Practice Session #${sessionNumber}` : ''}
-          </p>
+          <ExamResultsBreakdown attempt={completedResult} />
 
           {!pendingExamSession && targetSession && (
             <div
               role="status"
               aria-live="polite"
-              className="mt-5 flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 text-sm text-teal-900"
+              className="flex items-start gap-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 text-sm text-teal-900"
             >
               <CheckCircle2
                 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700"
@@ -649,7 +920,7 @@ export default function ExamPage({
             </div>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             {!pendingExamSession && (
               <button
                 type="button"
@@ -685,6 +956,69 @@ export default function ExamPage({
             </button>
           </div>
         </section>
+      ) : phase === 'part2' ? (
+        <div className="space-y-6">
+          {part1TimedOut && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 text-sm text-amber-950"
+            >
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                aria-hidden="true"
+              />
+              <p>
+                Part 1 time expired and your Part 1 answers were locked. Now complete Part 2: Word Matching before the 2-minute timer ends.
+              </p>
+            </div>
+          )}
+
+          <article className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-teal-800 uppercase">
+                  Part 2 of 2
+                </p>
+                <h2 className="mt-1 font-display text-2xl font-semibold text-slate-900">
+                  Word Matching
+                </h2>
+              </div>
+
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-800 tabular-nums">
+                <Clock className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                <span>{formatCountdown(part2RemainingSeconds)}</span>
+              </span>
+            </div>
+
+            <WordMatchingPanel
+              matchingLeft={matchingLeft}
+              matchingRight={matchingRight}
+              matchesByWordId={matchesByWordId}
+              onChangeMatches={setMatchesByWordId}
+            />
+          </article>
+
+          <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <button
+              type="button"
+              onClick={() => onNavigate('home')}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to Dashboard</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => finalizeExam({ part2Expired: false })}
+              className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:w-auto whitespace-nowrap shrink-0"
+            >
+              <span>Submit Exam</span>
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="space-y-6">
           {questions.length < EXAM_LIMIT && (
@@ -710,32 +1044,41 @@ export default function ExamPage({
               aria-live="polite"
               className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8"
             >
-              <div className="flex items-center justify-between gap-4 text-xs font-medium text-slate-500 tabular-nums">
-                <span>
-                  Question {safeIndex + 1} of {questions.length}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-slate-500 tabular-nums">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-700">
+                    Part 1 · Question {safeIndex + 1} of {questions.length}
+                  </span>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                    {currentQuestion.questionType === 'fill-in-the-blank'
+                      ? 'Fill in the blank'
+                      : 'One-word substitution'}
+                  </span>
+                </div>
                 <span className="font-semibold text-teal-800">
                   CEFR {currentQuestion.level}
                 </span>
               </div>
 
-              <h2 className="mt-4 font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
-                {currentQuestion.word}
-              </h2>
-
-              <p className="mt-2 text-sm text-slate-600">
-                Select the matching English meaning:
+              <p className="mt-4 text-sm font-medium text-slate-600">
+                {currentQuestion.questionType === 'fill-in-the-blank'
+                  ? 'Choose the vocabulary word that best completes the sentence:'
+                  : 'Choose the vocabulary word that matches this definition:'}
               </p>
+
+              <blockquote className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 font-display text-lg leading-relaxed font-medium text-slate-900 sm:text-xl">
+                &ldquo;{currentQuestion.prompt}&rdquo;
+              </blockquote>
 
               <fieldset className="mt-5 space-y-3" disabled={isSubmitted}>
                 <legend className="sr-only">
-                  Answer choices for {currentQuestion.word}
+                  Answer choices for question {safeIndex + 1}
                 </legend>
                 {currentQuestion.choices.map((choice, choiceIndex) => {
                   const isSelected = selectedChoiceId === choice.id;
                   const isCorrectChoice =
                     choice.id === currentQuestion.correctChoiceId;
-                  const optionLetter = String.fromCharCode(65 + choiceIndex);
+                  const optionLetter = String.fromCharCode(97 + choiceIndex);
 
                   let choiceStyles =
                     'border-slate-200 bg-white text-slate-800 hover:border-teal-300 hover:bg-slate-50/80';
@@ -761,14 +1104,14 @@ export default function ExamPage({
                       disabled={isSubmitted}
                       aria-pressed={isSelected}
                       className={joinClasses(
-                        'flex min-h-12 w-full items-start gap-3 rounded-xl border p-4 text-left text-sm leading-relaxed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:text-base',
+                        'flex min-h-12 w-full items-center gap-3 rounded-xl border p-4 text-left text-sm leading-relaxed transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:text-base',
                         isSubmitted ? 'cursor-default' : 'cursor-pointer',
                         choiceStyles
                       )}
                     >
                       <span
                         className={joinClasses(
-                          'mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold tabular-nums',
+                          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold tabular-nums',
                           isSelected || (isSubmitted && isCorrectChoice)
                             ? 'border-teal-700 bg-teal-700 text-white'
                             : 'border-slate-300 bg-white text-slate-700'
@@ -777,18 +1120,18 @@ export default function ExamPage({
                         {optionLetter}
                       </span>
 
-                      <span className="flex-1">{choice.text}</span>
+                      <span className="flex-1 font-medium">{choice.text}</span>
 
                       {isSubmitted && isCorrectChoice && (
                         <CheckCircle2
-                          className="mt-0.5 h-5 w-5 shrink-0 text-teal-700"
+                          className="h-5 w-5 shrink-0 text-teal-700"
                           aria-hidden="true"
                         />
                       )}
 
                       {isSubmitted && isSelected && !isCorrectChoice && (
                         <XCircle
-                          className="mt-0.5 h-5 w-5 shrink-0 text-red-600"
+                          className="h-5 w-5 shrink-0 text-red-600"
                           aria-hidden="true"
                         />
                       )}
@@ -821,8 +1164,8 @@ export default function ExamPage({
                   )}
                   <p>
                     {isCorrectSelection
-                      ? 'Correct! That matches the meaning of this word.'
-                      : 'Not quite. The correct meaning is highlighted above.'}
+                      ? `Correct! "${currentQuestion.word}" matches this question.`
+                      : `Not quite. The correct word is "${currentQuestion.word}".`}
                   </p>
                 </div>
               )}
@@ -855,7 +1198,9 @@ export default function ExamPage({
                   onClick={handleNextQuestion}
                   className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:w-auto whitespace-nowrap shrink-0"
                 >
-                  <span>{isLastQuestion ? 'View Results' : 'Next Question'}</span>
+                  <span>
+                    {isLastQuestion ? 'Continue to Part 2' : 'Next Question'}
+                  </span>
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
@@ -902,7 +1247,7 @@ function ExamHistorySection({
               Exam History
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Saved exam attempts in this browser. Open any attempt to review your answers and score.
+              Saved daily exam attempts in this browser. Open any attempt to review your answers and score.
             </p>
           </div>
         </div>
@@ -916,7 +1261,7 @@ function ExamHistorySection({
       {examHistory.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <p className="text-sm leading-relaxed text-slate-600">
-            No completed exam attempts yet. Finish an exam above to save your score and review your answers here.
+            No completed daily exam attempts yet. Finish an exam above to save your score and review your answers here.
           </p>
         </div>
       ) : (
@@ -927,6 +1272,10 @@ function ExamHistorySection({
               attempt.practiceSessionId &&
                 practiceSessions.some((s) => s.id === attempt.practiceSessionId)
             );
+            const hasTwoPart =
+              Number.isFinite(attempt.part1Total) &&
+              Number.isFinite(attempt.part2Total);
+
             return (
               <article
                 key={attempt.id}
@@ -955,6 +1304,11 @@ function ExamHistorySection({
                       <span className="text-sm font-semibold text-teal-800 tabular-nums">
                         {attempt.scorePercentage}%
                       </span>
+                      {hasTwoPart && (
+                        <span className="text-xs font-medium text-slate-500 tabular-nums">
+                          Part 1: {attempt.part1Correct}/{attempt.part1Total} &middot; Part 2: {attempt.part2Correct}/{attempt.part2Total}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -989,112 +1343,8 @@ function ExamHistorySection({
                 </div>
 
                 {isOpen && (
-                  <div className="mt-5 border-t border-slate-100 pt-5 space-y-5">
-                    <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                      <div>
-                        <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                          Percentage
-                        </dt>
-                        <dd className="mt-1 font-display text-xl font-semibold text-teal-800 tabular-nums">
-                          {attempt.scorePercentage}%
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                          Correct
-                        </dt>
-                        <dd className="mt-1 font-display text-xl font-semibold text-slate-900 tabular-nums">
-                          {attempt.correctCount}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                          Incorrect
-                        </dt>
-                        <dd className="mt-1 font-display text-xl font-semibold text-slate-900 tabular-nums">
-                          {attempt.incorrectCount}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs font-semibold tracking-wide text-slate-500">
-                          Total questions
-                        </dt>
-                        <dd className="mt-1 font-display text-xl font-semibold text-slate-900 tabular-nums">
-                          {attempt.totalQuestions}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    {attempt.answers && attempt.answers.length > 0 && (
-                      <div className="space-y-3">
-                        <h3 className="text-xs font-semibold tracking-wide text-slate-500">
-                          Question breakdown
-                        </h3>
-
-                        <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                          {attempt.answers.map((item, index) => (
-                            <div
-                              key={`${attempt.id}-${item.questionId}-${index}`}
-                              className="p-4 space-y-2"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-baseline gap-2">
-                                  <span className="font-display text-lg font-semibold text-slate-900">
-                                    {item.word}
-                                  </span>
-                                  {item.level && (
-                                    <span className="text-xs font-medium text-slate-500">
-                                      CEFR {item.level}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <span
-                                  className={joinClasses(
-                                    'inline-flex items-center gap-1.5 text-xs font-semibold',
-                                    item.isCorrect
-                                      ? 'text-teal-800'
-                                      : 'text-red-700'
-                                  )}
-                                >
-                                  {item.isCorrect ? (
-                                    <CheckCircle2
-                                      className="h-4 w-4 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <XCircle
-                                      className="h-4 w-4 shrink-0"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span>
-                                    {item.isCorrect ? 'Correct' : 'Incorrect'}
-                                  </span>
-                                </span>
-                              </div>
-
-                              <div className="space-y-1 text-sm">
-                                <p className="text-slate-700">
-                                  <span className="font-medium text-slate-500">
-                                    Your answer:{' '}
-                                  </span>
-                                  {item.selectedAnswer || 'No answer recorded'}
-                                </p>
-                                {!item.isCorrect && item.correctAnswer && (
-                                  <p className="text-teal-900">
-                                    <span className="font-medium text-teal-700">
-                                      Correct answer:{' '}
-                                    </span>
-                                    {item.correctAnswer}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                  <div className="mt-5 border-t border-slate-100 pt-5">
+                    <ExamResultsBreakdown attempt={attempt} />
                   </div>
                 )}
               </article>

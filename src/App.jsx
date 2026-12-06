@@ -495,6 +495,7 @@ function AppContent() {
         return (
           <ArchivePage
             key={`archive-${activeScope}`}
+            storageUid={activeUid}
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
@@ -507,6 +508,7 @@ function AppContent() {
         return (
           <ArchivePage
             key={`revision-${activeScope}`}
+            storageUid={activeUid}
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
