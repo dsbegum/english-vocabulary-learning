@@ -95,8 +95,8 @@ export default function WordMatchingPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm">
         <p className="text-slate-700">
           {selectedWordId
-            ? 'Now select the matching English definition and Bangla meaning on the right.'
-            : 'Select a vocabulary word on the left, then select its matching meaning on the right.'}
+            ? 'Now select the matching English definition on the right.'
+            : 'Select a word on the left, then select its matching English definition on the right.'}
         </p>
 
         <span className="font-semibold text-teal-800 tabular-nums whitespace-nowrap">
@@ -159,7 +159,9 @@ export default function WordMatchingPanel({
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-slate-500">
-                        {isSelected ? 'Selected — pick a meaning on the right' : 'Not matched yet'}
+                        {isSelected
+                          ? 'Selected — pick an English definition on the right'
+                          : 'Not matched yet'}
                       </p>
                     )}
                   </div>
@@ -188,9 +190,9 @@ export default function WordMatchingPanel({
           })}
         </div>
 
-        <div className="space-y-3 lg:col-span-7" role="group" aria-label="Definitions and Bangla meanings">
+        <div className="space-y-3 lg:col-span-7" role="group" aria-label="English definitions">
           <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-            Definitions &amp; Bangla Meanings
+            English Definitions
           </p>
 
           {matchingRight.map((rightItem) => {
@@ -228,12 +230,6 @@ export default function WordMatchingPanel({
                     </span>
                   )}
                 </div>
-
-                {rightItem.banglaMeaning && (
-                  <p className="text-sm font-medium text-teal-900">
-                    {rightItem.banglaMeaning}
-                  </p>
-                )}
               </button>
             );
           })}

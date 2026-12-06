@@ -215,7 +215,6 @@ export function buildPart2Matching({ targetEntries = [] } = {}) {
       optionId: `match-opt-${entry.id}`,
       correctWordId: entry.id,
       definition: String(entry.definition).trim(),
-      banglaMeaning: String(entry.banglaMeaning || '').trim(),
     }))
   );
 
@@ -340,6 +339,10 @@ export function evaluateTwoPartExam({
   const part1Percentage =
     part1Total > 0 ? Math.round((part1Correct / part1Total) * 100) : 0;
 
+  const detailByWordId = new Map(
+    wordDetails.map((item) => [item.wordId, item])
+  );
+
   const matchingAnswers = matchingLeft.map((leftItem) => {
     const selectedOptionId = matchesByWordId[leftItem.wordId] || '';
     const selectedRight = matchingRight.find(
@@ -348,8 +351,12 @@ export function evaluateTwoPartExam({
     const correctRight = matchingRight.find(
       (opt) => opt.correctWordId === leftItem.wordId
     );
+    const wordDetail = detailByWordId.get(leftItem.wordId);
     const isCorrect = Boolean(
-      selectedRight && selectedRight.correctWordId === leftItem.wordId
+      selectedRight &&
+        (selectedRight.correctWordId === leftItem.wordId ||
+          (correctRight &&
+            selectedRight.definition.trim() === correctRight.definition.trim()))
     );
 
     return {
@@ -358,9 +365,12 @@ export function evaluateTwoPartExam({
       partOfSpeech: leftItem.partOfSpeech || '',
       level: leftItem.level || '',
       selectedDefinition: selectedRight ? selectedRight.definition : '',
-      selectedBanglaMeaning: selectedRight ? selectedRight.banglaMeaning : '',
-      correctDefinition: correctRight ? correctRight.definition : '',
-      correctBanglaMeaning: correctRight ? correctRight.banglaMeaning : '',
+      selectedBanglaMeaning: '',
+      correctDefinition: correctRight
+        ? correctRight.definition
+        : wordDetail?.definition || '',
+      correctBanglaMeaning:
+        wordDetail?.banglaMeaning || correctRight?.banglaMeaning || '',
       isCorrect,
     };
   });
@@ -377,9 +387,6 @@ export function evaluateTwoPartExam({
     totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
 
   const revisionMap = new Map();
-  const detailByWordId = new Map(
-    wordDetails.map((item) => [item.wordId, item])
-  );
 
   for (const ans of answers) {
     if (!ans.isCorrect) {

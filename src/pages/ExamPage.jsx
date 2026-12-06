@@ -771,7 +771,7 @@ export default function ExamPage({
 
         <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
           {phase === 'part2'
-            ? 'Part 2: Match each vocabulary word on the left with its English definition and Bangla meaning on the right.'
+            ? 'Part 2: Match each vocabulary word on the left with its English definition on the right.'
             : targetSession
               ? 'Complete Part 1 (vocabulary questions, 5 min) and Part 2 (word matching, 2 min) using the words from your practice session.'
               : 'Complete Part 1 (vocabulary questions, 5 min) and Part 2 (word matching, 2 min) from your selected CEFR level.'}
