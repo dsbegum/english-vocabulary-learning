@@ -1,12 +1,21 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { LEVEL_OPTIONS } from '../data/appConfig.js';
-import { SAMPLE_VOCABULARY } from '../data/sampleVocabulary.js';
+import { vocabulary as initialVocabulary } from '../data/vocabulary.js';
 import { joinClasses } from '../utils/navigation.js';
+import { getVocabularyByLevel } from '../utils/vocabularyUtils.js';
 
-export default function LessonPage({ onNavigate, selectedLevel }) {
+export default function LessonPage({
+  onNavigate,
+  selectedLevel,
+  vocabularyList = initialVocabulary,
+}) {
   const activeLevel = selectedLevel || 'A1';
-  const words = SAMPLE_VOCABULARY[activeLevel] || SAMPLE_VOCABULARY.A1;
+  const levelWords = getVocabularyByLevel(activeLevel, vocabularyList);
+  const words =
+    levelWords.length > 0
+      ? levelWords
+      : getVocabularyByLevel('A1', vocabularyList);
   const levelInfo = LEVEL_OPTIONS.find((level) => level.code === activeLevel);
 
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -15,9 +24,11 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
     setCurrentIndex(0);
   }, [activeLevel]);
 
-  const currentWord = words[currentIndex];
-  const isFirstWord = currentIndex === 0;
-  const isLastWord = currentIndex === words.length - 1;
+  const safeIndex =
+    words.length > 0 ? Math.min(currentIndex, words.length - 1) : 0;
+  const currentWord = words[safeIndex] || null;
+  const isFirstWord = safeIndex === 0;
+  const isLastWord = safeIndex >= words.length - 1;
 
   const handlePrevious = () => {
     if (!isFirstWord) {
@@ -30,6 +41,10 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
       setCurrentIndex((prev) => prev + 1);
     }
   };
+
+  if (!currentWord) {
+    return null;
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
@@ -47,7 +62,7 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
           </span>
 
           <span className="font-medium text-slate-700 tabular-nums">
-            Word {currentIndex + 1} of {words.length}
+            Word {safeIndex + 1} of {words.length}
           </span>
         </div>
 
@@ -63,15 +78,18 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
         </p>
 
         <div
-          aria-label={`Lesson progress: word ${currentIndex + 1} of ${words.length}`}
-          className="grid grid-cols-5 gap-2 pt-2"
+          aria-label={`Lesson progress: word ${safeIndex + 1} of ${words.length}`}
+          className="grid gap-2 pt-2"
+          style={{
+            gridTemplateColumns: `repeat(${words.length}, minmax(0, 1fr))`,
+          }}
         >
           {words.map((item, index) => (
             <div
-              key={item.word}
+              key={item.id || item.word}
               className={joinClasses(
                 'h-1.5 rounded-full transition-colors duration-150',
-                index <= currentIndex ? 'bg-teal-600' : 'bg-slate-200'
+                index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
               )}
             />
           ))}
@@ -84,7 +102,7 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
       >
         <div className="flex items-center justify-between gap-4 text-xs font-medium text-slate-500 tabular-nums">
           <span>
-            Word {currentIndex + 1} of {words.length}
+            Word {safeIndex + 1} of {words.length}
           </span>
           <span>CEFR {activeLevel}</span>
         </div>
@@ -99,7 +117,7 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
               English definition
             </dt>
             <dd className="mt-1.5 text-base leading-relaxed text-slate-800 sm:text-lg">
-              {currentWord.englishDefinition}
+              {currentWord.definition}
             </dd>
           </div>
 
@@ -117,7 +135,7 @@ export default function LessonPage({ onNavigate, selectedLevel }) {
               Example sentence
             </dt>
             <dd className="mt-1.5 text-base leading-relaxed text-slate-700">
-              &ldquo;{currentWord.exampleSentence}&rdquo;
+              &ldquo;{currentWord.example}&rdquo;
             </dd>
           </div>
         </dl>

@@ -522,6 +522,7 @@ function AppContent() {
           <LessonPage
             onNavigate={handleNavigate}
             selectedLevel={selectedLevel}
+            vocabularyList={vocabularyList}
           />
         );
       case 'levels':
