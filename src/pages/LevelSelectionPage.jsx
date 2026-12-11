@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, Check } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Compass } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { LEVEL_OPTIONS, LEVEL_PAGE_INFO } from '../data/appConfig.js';
 import { joinClasses } from '../utils/navigation.js';
@@ -74,6 +74,31 @@ export default function LevelSelectionPage({
           </p>
         </div>
       )}
+
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-teal-100 bg-teal-50 text-teal-700">
+            <Compass className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-slate-900">
+              Not sure which CEFR level fits best?
+            </p>
+            <p className="text-xs leading-relaxed text-slate-600">
+              Try the optional placement test covering A1–C2. Taking it will not change your saved level or study progress.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('placement-test')}
+          className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-600 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+        >
+          <span>Take Optional Placement Test</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
 
       <section aria-label="English CEFR levels">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 sm:gap-5">

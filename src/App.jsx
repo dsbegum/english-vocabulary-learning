@@ -13,6 +13,7 @@ import AboutPage from './pages/AboutPage.jsx';
 import SignInPage from './pages/SignInPage.jsx';
 import CreateAccountPage from './pages/CreateAccountPage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
+import PlacementTestPage from './pages/PlacementTestPage.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import {
@@ -60,6 +61,7 @@ function AppContent() {
       ? initialTabState.page
       : DEFAULT_PAGE
   );
+  const [placementReturnPage, setPlacementReturnPage] = useState('home');
   const [selectedLevel, setSelectedLevel] = useState(() =>
     initialTabState.uid === null ? initialTabState.level : null
   );
@@ -377,6 +379,9 @@ function AppContent() {
   }, [isAuthLoading, activeScope, hydratedScope, currentPage, selectedLevel, activeUid]);
 
   const handleNavigate = (pageId) => {
+    if (pageId === 'placement-test' && currentPage !== 'placement-test') {
+      setPlacementReturnPage(currentPage || DEFAULT_PAGE);
+    }
     if (pageId !== 'sign-in' && authStatusBanner) {
       setAuthStatusBanner('');
     }
@@ -865,6 +870,14 @@ function AppContent() {
         );
       case 'about':
         return <AboutPage onNavigate={handleNavigate} />;
+      case 'placement-test':
+        return (
+          <PlacementTestPage
+            vocabularyList={vocabularyList}
+            returnPage={placementReturnPage}
+            onNavigate={handleNavigate}
+          />
+        );
       default:
         break;
     }

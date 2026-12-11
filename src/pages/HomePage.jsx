@@ -206,6 +206,16 @@ export default function HomePage({
             </span>
             <button
               type="button"
+              onClick={() => onNavigate('placement-test')}
+              className="cursor-pointer font-medium text-teal-700 underline-offset-4 hover:text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              Take optional placement test
+            </button>
+            <span className="text-slate-300" aria-hidden="true">
+              &middot;
+            </span>
+            <button
+              type="button"
               onClick={() => onNavigate('levels')}
               className="cursor-pointer font-medium text-teal-700 underline-offset-4 hover:text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
