@@ -275,6 +275,9 @@ export default function ExamPage({
     didMatchSavedExam ? Boolean(initialSavedExam?.part1TimedOut) : false
   );
   const [completedResult, setCompletedResult] = useState(null);
+  const [isSavingResult, setIsSavingResult] = useState(false);
+  const [saveResultError, setSaveResultError] = useState('');
+  const [pendingAttemptToSave, setPendingAttemptToSave] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const prevExamContextRef = useRef(
@@ -282,6 +285,7 @@ export default function ExamPage({
   );
   const usedSavedExamRef = useRef(didMatchSavedExam);
   const hasSubmittedAttemptRef = useRef(false);
+  const isSubmittingRef = useRef(false);
 
   const wordDetails = useMemo(
     () =>
@@ -333,6 +337,7 @@ export default function ExamPage({
           };
 
     hasSubmittedAttemptRef.current = false;
+    isSubmittingRef.current = false;
     setQuestions(nextBundle.questions);
     setMatchingLeft(nextBundle.matchingLeft);
     setMatchingRight(nextBundle.matchingRight);
@@ -349,6 +354,9 @@ export default function ExamPage({
     setPart2EndsAt(null);
     setPart1TimedOut(false);
     setCompletedResult(null);
+    setIsSavingResult(false);
+    setSaveResultError('');
+    setPendingAttemptToSave(null);
   }, [
     targetSessionId,
     effectiveLevel,
@@ -413,9 +421,53 @@ export default function ExamPage({
     currentQuestion &&
     selectedChoiceId === currentQuestion.correctChoiceId;
 
+  const persistExamAttempt = useCallback(
+    async (attemptPayload) => {
+      if (!attemptPayload || isSubmittingRef.current) {
+        return;
+      }
+
+      isSubmittingRef.current = true;
+      setIsSavingResult(true);
+      setSaveResultError('');
+
+      try {
+        let savedAttempt = attemptPayload;
+        if (onSaveExamAttempt && effectiveLevel) {
+          const result = await onSaveExamAttempt(attemptPayload);
+          if (result) {
+            savedAttempt = result;
+          }
+        }
+
+        clearActiveExamProgress(storageUid);
+        setPendingAttemptToSave(null);
+        setCompletedResult(savedAttempt);
+        setPhase('results');
+        setSelectedChoiceId(null);
+        setIsSubmitted(false);
+      } catch (error) {
+        setPendingAttemptToSave(attemptPayload);
+        setSaveResultError(
+          error instanceof Error
+            ? error.message
+            : 'Could not save your exam results to Cloud Firestore. Your answers are preserved—please retry.'
+        );
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSavingResult(false);
+      }
+    },
+    [effectiveLevel, onSaveExamAttempt, storageUid]
+  );
+
   const finalizeExam = useCallback(
     ({ part2Expired = false, overridePart1TimedOut = null } = {}) => {
-      if (hasSubmittedAttemptRef.current || questions.length === 0) {
+      if (
+        hasSubmittedAttemptRef.current ||
+        isSubmittingRef.current ||
+        questions.length === 0
+      ) {
         return;
       }
       hasSubmittedAttemptRef.current = true;
@@ -452,15 +504,8 @@ export default function ExamPage({
         part2TimedOut: part2Expired,
       };
 
-      if (onSaveExamAttempt && effectiveLevel) {
-        onSaveExamAttempt(attemptPayload);
-      }
-
-      clearActiveExamProgress(storageUid);
-      setCompletedResult(attemptPayload);
-      setPhase('results');
-      setSelectedChoiceId(null);
-      setIsSubmitted(false);
+      setPendingAttemptToSave(attemptPayload);
+      persistExamAttempt(attemptPayload);
     },
     [
       questions,
@@ -473,14 +518,19 @@ export default function ExamPage({
       targetSession,
       targetWordEntries,
       part1TimedOut,
-      onSaveExamAttempt,
-      storageUid,
+      persistExamAttempt,
     ]
   );
 
   // Live countdown ticker
   useEffect(() => {
-    if (isFinished || questions.length === 0 || !effectiveLevel) {
+    if (
+      isFinished ||
+      questions.length === 0 ||
+      !effectiveLevel ||
+      isSavingResult ||
+      Boolean(pendingAttemptToSave)
+    ) {
       return undefined;
     }
 
@@ -490,7 +540,13 @@ export default function ExamPage({
     }, 500);
 
     return () => window.clearInterval(intervalId);
-  }, [isFinished, questions.length, effectiveLevel]);
+  }, [
+    isFinished,
+    questions.length,
+    effectiveLevel,
+    isSavingResult,
+    pendingAttemptToSave,
+  ]);
 
   // Automatic Part 1 -> Part 2 timeout handling
   useEffect(() => {
@@ -642,6 +698,10 @@ export default function ExamPage({
     clearActiveExamProgress(storageUid);
     usedSavedExamRef.current = false;
     hasSubmittedAttemptRef.current = false;
+    isSubmittingRef.current = false;
+    setIsSavingResult(false);
+    setSaveResultError('');
+    setPendingAttemptToSave(null);
     if (nextSessionId && nextSessionId !== lockedSessionId) {
       setLockedSessionId(nextSessionId);
       prevExamContextRef.current = `${nextSessionId}::${nextLevel || 'none'}`;
@@ -996,14 +1056,42 @@ export default function ExamPage({
               matchingRight={matchingRight}
               matchesByWordId={matchesByWordId}
               onChangeMatches={setMatchesByWordId}
+              disabled={isSavingResult || Boolean(pendingAttemptToSave)}
             />
           </article>
+
+          {saveResultError && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                  aria-hidden="true"
+                />
+                <p>{saveResultError}</p>
+              </div>
+              {pendingAttemptToSave && (
+                <button
+                  type="button"
+                  disabled={isSavingResult}
+                  onClick={() => persistExamAttempt(pendingAttemptToSave)}
+                  className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-800 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isSavingResult ? 'Retrying...' : 'Retry Save Exam'}</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-center sm:justify-between">
             <button
               type="button"
               onClick={() => onNavigate('home')}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              disabled={isSavingResult}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Back to Dashboard</span>
@@ -1011,10 +1099,21 @@ export default function ExamPage({
 
             <button
               type="button"
-              onClick={() => finalizeExam({ part2Expired: false })}
-              className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:w-auto whitespace-nowrap shrink-0"
+              disabled={isSavingResult}
+              onClick={() =>
+                pendingAttemptToSave
+                  ? persistExamAttempt(pendingAttemptToSave)
+                  : finalizeExam({ part2Expired: false })
+              }
+              className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto whitespace-nowrap shrink-0"
             >
-              <span>Submit Exam</span>
+              <span>
+                {isSavingResult
+                  ? 'Saving Exam...'
+                  : pendingAttemptToSave
+                    ? 'Retry Save Exam'
+                    : 'Submit Exam'}
+              </span>
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
@@ -1212,6 +1311,7 @@ export default function ExamPage({
       <ExamHistorySection
         examHistory={examHistory}
         practiceSessions={practiceSessions}
+        isSignedIn={Boolean(storageUid)}
         onRetryAttemptSession={(sessionId) => handleRestartExam(sessionId)}
       />
     </div>
@@ -1221,6 +1321,7 @@ export default function ExamPage({
 function ExamHistorySection({
   examHistory,
   practiceSessions = [],
+  isSignedIn = false,
   onRetryAttemptSession,
 }) {
   const [openedAttemptId, setOpenedAttemptId] = useState(null);
@@ -1247,7 +1348,9 @@ function ExamHistorySection({
               Exam History
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Saved daily exam attempts in this browser. Open any attempt to review your answers and score.
+              {isSignedIn
+                ? 'Saved daily exam attempts for your account. Open any attempt to review your answers and score.'
+                : 'Saved daily exam attempts in this browser. Open any attempt to review your answers and score.'}
             </p>
           </div>
         </div>
@@ -1287,6 +1390,14 @@ function ExamHistorySection({
                       <span className="font-semibold text-teal-800 tabular-nums">
                         CEFR {attempt.level}
                       </span>
+                      {Number.isInteger(attempt.attemptNumber) && (
+                        <>
+                          <span aria-hidden="true">&middot;</span>
+                          <span className="tabular-nums">
+                            Attempt #{attempt.attemptNumber}
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true">&middot;</span>
                       <span className="tabular-nums">
                         {formatExamDate(attempt.completedAt)}

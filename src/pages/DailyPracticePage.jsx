@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpen,
   Check,
@@ -33,6 +34,8 @@ export default function DailyPracticePage({
   learnedWordIds = [],
   practiceSessions = [],
   pendingExamSession = null,
+  practiceSyncError = '',
+  onClearPracticeSyncError,
   onStartPracticeSession,
   onUpdateSessionIndex,
   onToggleLearnedWord,
@@ -43,11 +46,14 @@ export default function DailyPracticePage({
   const levelInfo = LEVEL_OPTIONS.find((item) => item.code === selectedLevel);
   const prevLevelRef = useRef(selectedLevel);
   const startClickLockRef = useRef(false);
+  const isCompletingRef = useRef(false);
 
   const [completedSessionId, setCompletedSessionId] = useState(null);
   const [isReviewingCompleted, setIsReviewingCompleted] = useState(false);
   const [reviewIndex, setReviewIndex] = useState(0);
   const [isRevealed, setIsRevealed] = useState(false);
+  const [isCompletingSession, setIsCompletingSession] = useState(false);
+  const [completionError, setCompletionError] = useState('');
 
   useEffect(() => {
     if (prevLevelRef.current === selectedLevel) {
@@ -126,7 +132,8 @@ export default function DailyPracticePage({
       !selectedLevel ||
       pendingExamSession ||
       activeInProgressSession ||
-      completedSessionId
+      completedSessionId ||
+      practiceSyncError
     ) {
       return;
     }
@@ -139,6 +146,7 @@ export default function DailyPracticePage({
     pendingExamSession,
     activeInProgressSession,
     completedSessionId,
+    practiceSyncError,
     eligibleWords.length,
     onStartPracticeSession,
   ]);
@@ -253,6 +261,8 @@ export default function DailyPracticePage({
       return;
     }
     startClickLockRef.current = true;
+    onClearPracticeSyncError?.();
+    setCompletionError('');
     setCompletedSessionId(null);
     setIsReviewingCompleted(false);
     setReviewIndex(0);
@@ -264,7 +274,7 @@ export default function DailyPracticePage({
   };
 
   const handlePrevious = () => {
-    if (isFirstWord) {
+    if (isFirstWord || isCompletingSession) {
       return;
     }
     const prevIndex = Math.max(0, safeIndex - 1);
@@ -276,8 +286,8 @@ export default function DailyPracticePage({
     setIsRevealed(false);
   };
 
-  const handleNext = () => {
-    if (sessionWords.length === 0) {
+  const handleNext = async () => {
+    if (sessionWords.length === 0 || isCompletingRef.current) {
       return;
     }
 
@@ -291,10 +301,26 @@ export default function DailyPracticePage({
 
       if (activeInProgressSession) {
         const finishedId = activeInProgressSession.id;
-        onCompleteSession?.(finishedId);
-        setCompletedSessionId(finishedId);
-        setIsReviewingCompleted(false);
-        setIsRevealed(false);
+        isCompletingRef.current = true;
+        setIsCompletingSession(true);
+        setCompletionError('');
+        try {
+          if (onCompleteSession) {
+            await onCompleteSession(finishedId);
+          }
+          setCompletedSessionId(finishedId);
+          setIsReviewingCompleted(false);
+          setIsRevealed(false);
+        } catch (error) {
+          setCompletionError(
+            error instanceof Error
+              ? error.message
+              : 'Could not save your completed practice session. Please try again.'
+          );
+        } finally {
+          isCompletingRef.current = false;
+          setIsCompletingSession(false);
+        }
       }
       return;
     }
@@ -388,6 +414,31 @@ export default function DailyPracticePage({
           </div>
         )}
       </section>
+
+      {(practiceSyncError || completionError) && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+              aria-hidden="true"
+            />
+            <p>{completionError || practiceSyncError}</p>
+          </div>
+          {practiceSyncError && !activeInProgressSession && selectedLevel && (
+            <button
+              type="button"
+              onClick={() => handleStartNewSession()}
+              className="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition-colors hover:bg-red-100 whitespace-nowrap"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {!selectedLevel && !effectiveCompletedSession ? (
         <section
@@ -802,7 +853,7 @@ export default function DailyPracticePage({
               <button
                 type="button"
                 onClick={handlePrevious}
-                disabled={isFirstWord}
+                disabled={isFirstWord || isCompletingSession}
                 className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white sm:flex-initial whitespace-nowrap shrink-0"
               >
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -812,13 +863,16 @@ export default function DailyPracticePage({
               <button
                 type="button"
                 onClick={handleNext}
-                className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:flex-initial whitespace-nowrap shrink-0"
+                disabled={isCompletingSession}
+                className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-60 sm:flex-initial whitespace-nowrap shrink-0"
               >
                 <span>
                   {isLastWord
                     ? isReviewingCompleted
                       ? 'Finish Review'
-                      : 'Complete Session'
+                      : isCompletingSession
+                        ? 'Saving Session...'
+                        : 'Complete Session'
                     : 'Next'}
                 </span>
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />

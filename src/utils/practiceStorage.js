@@ -3,6 +3,7 @@ const EXAM_HISTORY_STORAGE_KEY = 'english_vocab_exam_history_v1';
 const ARCHIVE_EXAM_HISTORY_STORAGE_KEY = 'english_vocab_archive_exam_history_v1';
 const ACTIVE_EXAM_STORAGE_KEY = 'english_vocab_active_exam_v1';
 const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
+const FIRESTORE_MIGRATION_STORAGE_KEY = 'english_vocab_firestore_migrated_v1';
 
 const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
 const VALID_SESSION_STATUSES = new Set(['in_progress', 'completed']);
@@ -412,12 +413,27 @@ function sanitizeExamAttempt(attempt) {
     ? attempt.wordsNeedingRevision.map(sanitizeRevisionWord).filter(Boolean)
     : [];
 
+  const rawAttemptNumber = Number(attempt.attemptNumber);
+  const attemptNumber =
+    Number.isInteger(rawAttemptNumber) && rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
+
+  const examType =
+    attempt.examType === 'archive'
+      ? 'archive'
+      : attempt.examType === 'daily'
+        ? 'daily'
+        : null;
+
   const sanitized = {
     id,
     examId:
       typeof attempt.examId === 'string' && attempt.examId.trim()
         ? attempt.examId.trim()
         : id,
+    ...(examType ? { examType } : {}),
+    ...(attemptNumber ? { attemptNumber } : {}),
     practiceSessionId:
       typeof attempt.practiceSessionId === 'string' &&
       attempt.practiceSessionId.trim()
@@ -519,6 +535,43 @@ export function loadArchiveExamHistory(uid = null) {
 
 export function saveArchiveExamHistory(attempts, uid = null) {
   saveAttemptListByKey(ARCHIVE_EXAM_HISTORY_STORAGE_KEY, attempts, uid);
+}
+
+export function hasFirestoreMigrationCompleted(uid) {
+  if (
+    typeof window === 'undefined' ||
+    !window.localStorage ||
+    typeof uid !== 'string' ||
+    !uid.trim()
+  ) {
+    return false;
+  }
+  try {
+    const key = getScopedStorageKey(FIRESTORE_MIGRATION_STORAGE_KEY, uid);
+    return Boolean(window.localStorage.getItem(key));
+  } catch {
+    return false;
+  }
+}
+
+export function markFirestoreMigrationCompleted(uid) {
+  if (
+    typeof window === 'undefined' ||
+    !window.localStorage ||
+    typeof uid !== 'string' ||
+    !uid.trim()
+  ) {
+    return;
+  }
+  try {
+    const key = getScopedStorageKey(FIRESTORE_MIGRATION_STORAGE_KEY, uid);
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ migratedAt: new Date().toISOString() })
+    );
+  } catch {
+    // Ignore storage errors safely.
+  }
 }
 
 function sanitizeActiveExamQuestion(question) {

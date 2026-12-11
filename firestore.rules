@@ -2,6 +2,18 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -12,6 +24,14 @@ service cloud.firestore {
 
     function isValidLevel(level) {
       return level == null || level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+    }
+
+    function isStrictCefrLevel(level) {
+      return level is string && level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+    }
+
+    function isValidExamLevel(level) {
+      return level is string && level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'MIXED'];
     }
 
     function isValidNewUserProfile(userId) {
@@ -29,15 +49,26 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
+        && request.resource.data.uid is string
         && request.resource.data.uid == userId
         && request.resource.data.email is string
+        && request.resource.data.email.size() <= 320
         && isValidLevel(request.resource.data.selectedLevel)
         && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp;
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
     }
 
     function isValidUpdatedUserProfile(userId) {
       return request.resource.data.keys().hasOnly([
+          'uid',
+          'email',
+          'selectedLevel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
           'uid',
           'email',
           'selectedLevel',
@@ -49,15 +80,346 @@ service cloud.firestore {
         && request.resource.data.email == resource.data.email
         && request.resource.data.createdAt == resource.data.createdAt
         && isValidLevel(request.resource.data.selectedLevel)
-        && request.resource.data.updatedAt is timestamp;
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'selectedLevel',
+          'updatedAt'
+        ]);
+    }
+
+    function isValidLearnedVocabulary(data, userId, wordId) {
+      return data.keys().hasAll([
+          'uid',
+          'wordId',
+          'word',
+          'level',
+          'status',
+          'sourceSessionId',
+          'learnedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'wordId',
+          'word',
+          'level',
+          'status',
+          'sourceSessionId',
+          'learnedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.wordId is string
+        && data.wordId == wordId
+        && data.wordId.size() >= 1
+        && data.wordId.size() <= 128
+        && data.word is string
+        && data.word.size() >= 1
+        && data.word.size() <= 120
+        && isStrictCefrLevel(data.level)
+        && data.status is string
+        && data.status in ['learned', 'difficult', 'mastered']
+        && (
+          data.sourceSessionId == null ||
+          (data.sourceSessionId is string && data.sourceSessionId.size() >= 1 && data.sourceSessionId.size() <= 128)
+        )
+        && data.learnedAt is string
+        && data.learnedAt.size() >= 1
+        && data.learnedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPracticeSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'uid',
+          'id',
+          'level',
+          'wordIds',
+          'currentIndex',
+          'status',
+          'isPartial',
+          'examSubmitted',
+          'examAttemptIds',
+          'startedAt',
+          'completedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'id',
+          'level',
+          'wordIds',
+          'currentIndex',
+          'status',
+          'isPartial',
+          'examSubmitted',
+          'examAttemptIds',
+          'startedAt',
+          'completedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.id is string
+        && data.id == sessionId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && isStrictCefrLevel(data.level)
+        && data.wordIds is list
+        && data.wordIds.size() >= 1
+        && data.wordIds.size() <= 5
+        && data.wordIds[0] is string
+        && data.wordIds[0].size() >= 1
+        && data.wordIds[0].size() <= 128
+        && data.currentIndex is int
+        && data.currentIndex >= 0
+        && data.currentIndex < data.wordIds.size()
+        && data.status is string
+        && data.status in ['in_progress', 'completed']
+        && data.isPartial is bool
+        && data.examSubmitted is bool
+        && data.examAttemptIds is list
+        && data.examAttemptIds.size() <= 100
+        && (data.examAttemptIds.size() == 0 || (data.examAttemptIds[0] is string && data.examAttemptIds[0].size() >= 1 && data.examAttemptIds[0].size() <= 128))
+        && data.startedAt is string
+        && data.startedAt.size() >= 1
+        && data.startedAt.size() <= 64
+        && (
+          (data.status == 'in_progress' && data.completedAt == null) ||
+          (data.status == 'completed' && data.completedAt is string && data.completedAt.size() >= 1 && data.completedAt.size() <= 64)
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamResult(data, userId, resultId) {
+      return data.keys().hasAll([
+          'uid',
+          'id',
+          'examId',
+          'examType',
+          'practiceSessionId',
+          'attemptNumber',
+          'wordIds',
+          'level',
+          'completedAt',
+          'correctCount',
+          'incorrectCount',
+          'totalQuestions',
+          'scorePercentage',
+          'part1Correct',
+          'part1Total',
+          'part1Percentage',
+          'part2Correct',
+          'part2Total',
+          'part2Percentage',
+          'part1TimedOut',
+          'part2TimedOut',
+          'answers',
+          'matchingAnswers',
+          'wordsNeedingRevision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'id',
+          'examId',
+          'examType',
+          'practiceSessionId',
+          'attemptNumber',
+          'wordIds',
+          'level',
+          'completedAt',
+          'correctCount',
+          'incorrectCount',
+          'totalQuestions',
+          'scorePercentage',
+          'part1Correct',
+          'part1Total',
+          'part1Percentage',
+          'part2Correct',
+          'part2Total',
+          'part2Percentage',
+          'part1TimedOut',
+          'part2TimedOut',
+          'answers',
+          'matchingAnswers',
+          'wordsNeedingRevision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.id is string
+        && data.id == resultId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.examId is string
+        && data.examId.size() >= 1
+        && data.examId.size() <= 128
+        && data.examType is string
+        && data.examType in ['daily', 'archive']
+        && (
+          (data.examType == 'daily' && (
+            data.practiceSessionId == null ||
+            (data.practiceSessionId is string && data.practiceSessionId.size() >= 1 && data.practiceSessionId.size() <= 128)
+          )) ||
+          (data.examType == 'archive' && data.practiceSessionId == null)
+        )
+        && data.attemptNumber is int
+        && data.attemptNumber >= 1
+        && data.attemptNumber <= 10000
+        && data.wordIds is list
+        && data.wordIds.size() <= 10
+        && (data.wordIds.size() == 0 || (data.wordIds[0] is string && data.wordIds[0].size() >= 1 && data.wordIds[0].size() <= 128))
+        && isValidExamLevel(data.level)
+        && data.completedAt is string
+        && data.completedAt.size() >= 1
+        && data.completedAt.size() <= 64
+        && data.totalQuestions is int
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 20
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= data.totalQuestions
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0
+        && data.incorrectCount <= data.totalQuestions
+        && (data.correctCount + data.incorrectCount) == data.totalQuestions
+        && data.scorePercentage is number
+        && data.scorePercentage >= 0
+        && data.scorePercentage <= 100
+        && data.part1Correct is int
+        && data.part1Correct >= 0
+        && data.part1Correct <= 10
+        && data.part1Total is int
+        && data.part1Total >= 0
+        && data.part1Total <= 10
+        && data.part1Percentage is number
+        && data.part1Percentage >= 0
+        && data.part1Percentage <= 100
+        && data.part2Correct is int
+        && data.part2Correct >= 0
+        && data.part2Correct <= 10
+        && data.part2Total is int
+        && data.part2Total >= 0
+        && data.part2Total <= 10
+        && data.part2Percentage is number
+        && data.part2Percentage >= 0
+        && data.part2Percentage <= 100
+        && data.part1TimedOut is bool
+        && data.part2TimedOut is bool
+        && data.answers is list
+        && data.answers.size() <= 10
+        && (data.answers.size() == 0 || data.answers[0] is map)
+        && data.matchingAnswers is list
+        && data.matchingAnswers.size() <= 10
+        && (data.matchingAnswers.size() == 0 || data.matchingAnswers[0] is map)
+        && data.wordsNeedingRevision is list
+        && data.wordsNeedingRevision.size() <= 10
+        && (data.wordsNeedingRevision.size() == 0 || data.wordsNeedingRevision[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     match /users/{userId} {
-      allow get: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
-      allow create: if isOwner(userId) && isValidNewUserProfile(userId);
-      allow update: if isOwner(userId) && isValidUpdatedUserProfile(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidNewUserProfile(userId);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUpdatedUserProfile(userId);
       allow delete: if false;
+
+      match /learnedVocabulary/{wordId} {
+        allow get: if isOwner(userId) && isValidId(wordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(wordId)
+          && isValidLearnedVocabulary(incoming(), userId, wordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(wordId)
+          && isValidLearnedVocabulary(incoming(), userId, wordId)
+          && incoming().uid == existing().uid
+          && incoming().wordId == existing().wordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'word',
+            'level',
+            'status',
+            'sourceSessionId',
+            'learnedAt',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(wordId);
+      }
+
+      match /practiceSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidPracticeSession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidPracticeSession(incoming(), userId, sessionId)
+          && incoming().uid == existing().uid
+          && incoming().id == existing().id
+          && incoming().level == existing().level
+          && incoming().wordIds == existing().wordIds
+          && incoming().isPartial == existing().isPartial
+          && incoming().startedAt == existing().startedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().status == 'in_progress'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'currentIndex',
+                'status',
+                'completedAt',
+                'updatedAt'
+              ])
+            ) ||
+            (
+              existing().status == 'completed'
+              && incoming().status == 'completed'
+              && incoming().completedAt == existing().completedAt
+              && incoming().currentIndex == existing().currentIndex
+              && incoming().examSubmitted == true
+              && incoming().examAttemptIds.size() >= existing().examAttemptIds.size()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'examSubmitted',
+                'examAttemptIds',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /examResults/{resultId} {
+        allow get: if isOwner(userId) && isValidId(resultId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(resultId)
+          && isValidExamResult(incoming(), userId, resultId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
     }
 
     match /{document=**} {

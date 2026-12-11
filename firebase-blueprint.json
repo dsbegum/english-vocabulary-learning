@@ -1,0 +1,368 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated participant profile and selected CEFR level.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the participant.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Participant email address.",
+          "maxLength": 320
+        },
+        "selectedLevel": {
+          "type": "string",
+          "description": "Selected CEFR proficiency level.",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "selectedLevel", "createdAt", "updatedAt"]
+    },
+    "LearnedVocabularyWord": {
+      "title": "LearnedVocabularyWord",
+      "description": "A vocabulary word learned by an authenticated participant with revision status.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "wordId": {
+          "type": "string",
+          "description": "Master vocabulary record ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "description": "English vocabulary word text.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "level": {
+          "type": "string",
+          "description": "CEFR level of the vocabulary word.",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Participant archive/revision status.",
+          "enum": ["learned", "difficult", "mastered"]
+        },
+        "sourceSessionId": {
+          "type": "string",
+          "description": "Optional practice session ID that introduced this word.",
+          "maxLength": 128
+        },
+        "learnedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the word was marked learned.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "wordId",
+        "word",
+        "level",
+        "status",
+        "sourceSessionId",
+        "learnedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PracticeSession": {
+      "title": "PracticeSession",
+      "description": "A daily five-word (or remaining-word partial) vocabulary practice session.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique practice session ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "string",
+          "description": "CEFR level for this session.",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
+        },
+        "wordIds": {
+          "type": "array",
+          "description": "Assigned vocabulary word IDs for this session (1 to 5 words)."
+        },
+        "currentIndex": {
+          "type": "integer",
+          "description": "Zero-based index of the current word card."
+        },
+        "status": {
+          "type": "string",
+          "description": "Current session lifecycle status.",
+          "enum": ["in_progress", "completed"]
+        },
+        "isPartial": {
+          "type": "boolean",
+          "description": "Whether the session contains fewer than 5 remaining words."
+        },
+        "examSubmitted": {
+          "type": "boolean",
+          "description": "Whether at least one daily exam has been submitted for this session."
+        },
+        "examAttemptIds": {
+          "type": "array",
+          "description": "List of exam result document IDs associated with this session."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the session was started.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the session was completed, or null.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the document was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "id",
+        "level",
+        "wordIds",
+        "currentIndex",
+        "status",
+        "isPartial",
+        "examSubmitted",
+        "examAttemptIds",
+        "startedAt",
+        "completedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "A completed Daily Exam or Archive Exam attempt with per-question and matching breakdown.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique exam attempt document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "description": "Logical exam identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "examType": {
+          "type": "string",
+          "description": "Distinguishes daily exams from archive exams.",
+          "enum": ["daily", "archive"]
+        },
+        "practiceSessionId": {
+          "type": "string",
+          "description": "Linked daily practice session ID, or null for archive/standalone exams.",
+          "maxLength": 128
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "1-based sequential attempt number."
+        },
+        "wordIds": {
+          "type": "array",
+          "description": "Vocabulary word IDs evaluated in this exam."
+        },
+        "level": {
+          "type": "string",
+          "description": "CEFR level or MIXED for multi-level archive exams.",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2", "MIXED"]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the exam attempt was completed.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total correct answers across Part 1 and Part 2."
+        },
+        "incorrectCount": {
+          "type": "integer",
+          "description": "Total incorrect answers across Part 1 and Part 2."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total items evaluated across Part 1 and Part 2."
+        },
+        "scorePercentage": {
+          "type": "number",
+          "description": "Overall score percentage (0 to 100)."
+        },
+        "part1Correct": {
+          "type": "integer",
+          "description": "Correct answers in Part 1 (MCQ)."
+        },
+        "part1Total": {
+          "type": "integer",
+          "description": "Total questions in Part 1 (MCQ)."
+        },
+        "part1Percentage": {
+          "type": "number",
+          "description": "Part 1 score percentage (0 to 100)."
+        },
+        "part2Correct": {
+          "type": "integer",
+          "description": "Correct pairs in Part 2 (Word Matching)."
+        },
+        "part2Total": {
+          "type": "integer",
+          "description": "Total pairs in Part 2 (Word Matching)."
+        },
+        "part2Percentage": {
+          "type": "number",
+          "description": "Part 2 score percentage (0 to 100)."
+        },
+        "part1TimedOut": {
+          "type": "boolean",
+          "description": "Whether Part 1 ended due to timer expiration."
+        },
+        "part2TimedOut": {
+          "type": "boolean",
+          "description": "Whether Part 2 ended due to timer expiration."
+        },
+        "answers": {
+          "type": "array",
+          "description": "Detailed Part 1 MCQ answer breakdown."
+        },
+        "matchingAnswers": {
+          "type": "array",
+          "description": "Detailed Part 2 matching answer breakdown."
+        },
+        "wordsNeedingRevision": {
+          "type": "array",
+          "description": "Missed words flagged for revision."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the result was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the result was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "id",
+        "examId",
+        "examType",
+        "practiceSessionId",
+        "attemptNumber",
+        "wordIds",
+        "level",
+        "completedAt",
+        "correctCount",
+        "incorrectCount",
+        "totalQuestions",
+        "scorePercentage",
+        "part1Correct",
+        "part1Total",
+        "part1Percentage",
+        "part2Correct",
+        "part2Total",
+        "part2Percentage",
+        "part1TimedOut",
+        "part2TimedOut",
+        "answers",
+        "matchingAnswers",
+        "wordsNeedingRevision",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Participant profile and selected CEFR level, isolated per authenticated user."
+    },
+    "/users/{userId}/learnedVocabulary/{wordId}": {
+      "schema": { "$ref": "#/entities/LearnedVocabularyWord" },
+      "description": "Learned vocabulary words and revision statuses belonging to a participant."
+    },
+    "/users/{userId}/practiceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSession" },
+      "description": "Daily vocabulary practice sessions belonging to a participant."
+    },
+    "/users/{userId}/examResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Immutable daily exam and archive exam attempts belonging to a participant."
+    }
+  }
+}

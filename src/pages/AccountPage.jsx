@@ -159,7 +159,7 @@ export default function AccountPage({
                 {currentUser.email}
               </p>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Your session stays signed in on this browser when you refresh the page. Your existing daily practice, exam history, and vocabulary archive remain stored locally in this browser.
+                Your session stays signed in on this browser when you refresh the page. Your learned vocabulary, daily practice sessions, and exam results are saved to your account in Cloud Firestore.
               </p>
             </div>
           </div>

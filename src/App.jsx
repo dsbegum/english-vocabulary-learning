@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import MainLayout from './components/MainLayout.jsx';
 import HomePage from './pages/HomePage.jsx';
 import LevelSelectionPage from './pages/LevelSelectionPage.jsx';
@@ -14,14 +15,26 @@ import CreateAccountPage from './pages/CreateAccountPage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
+import {
+  completePracticeSessionInFirestore,
+  computeNextAttemptNumber,
+  createPracticeSessionInFirestore,
+  loadAndMigrateUserLearningData,
+  removeLearnedVocabularyWordInFirestore,
+  saveExamResultInFirestore,
+  updatePracticeSessionIndexInFirestore,
+  upsertLearnedVocabularyWordInFirestore,
+} from './firebase/learningData.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
 import {
   createPracticeSessionId,
   getAllAssignedWordIds,
+  loadArchiveExamHistory,
   loadExamHistory,
   loadPracticeProgress,
   loadTabNavigationState,
   mergeUniqueIds,
+  saveArchiveExamHistory,
   saveExamHistory,
   savePracticeProgress,
   saveTabNavigationState,
@@ -56,16 +69,49 @@ function AppContent() {
   const [wordStatuses, setWordStatuses] = useState({});
   const [practiceSessions, setPracticeSessions] = useState([]);
   const [examHistory, setExamHistory] = useState([]);
+  const [archiveExamHistory, setArchiveExamHistory] = useState([]);
   const [hydratedScope, setHydratedScope] = useState(null);
+  const [isLearningDataLoading, setIsLearningDataLoading] = useState(false);
+  const [learningDataError, setLearningDataError] = useState('');
+  const [practiceSyncError, setPracticeSyncError] = useState('');
   const [authStatusBanner, setAuthStatusBanner] = useState('');
+  const [hydrationRetryCounter, setHydrationRetryCounter] = useState(0);
 
   const prevAuthUidRef = useRef(null);
   const syncedProfileUidRef = useRef(null);
+  const activeScopeRef = useRef(activeScope);
+  activeScopeRef.current = activeScope;
+  const hydrationRequestIdRef = useRef(0);
+  const pendingSessionOpsRef = useRef(new Map());
+
+  const assignedWordIdsRef = useRef(assignedWordIds);
+  assignedWordIdsRef.current = assignedWordIds;
+  const learnedWordIdsRef = useRef(learnedWordIds);
+  learnedWordIdsRef.current = learnedWordIds;
+  const wordStatusesRef = useRef(wordStatuses);
+  wordStatusesRef.current = wordStatuses;
   const practiceSessionsRef = useRef(practiceSessions);
   practiceSessionsRef.current = practiceSessions;
   const examHistoryRef = useRef(examHistory);
   examHistoryRef.current = examHistory;
+  const archiveExamHistoryRef = useRef(archiveExamHistory);
+  archiveExamHistoryRef.current = archiveExamHistory;
   const isCreatingSessionRef = useRef(false);
+
+  const enqueueSessionOp = useCallback((sessionId, taskFn) => {
+    if (!sessionId) {
+      return taskFn();
+    }
+    const previous = pendingSessionOpsRef.current.get(sessionId) || Promise.resolve();
+    const next = previous.catch(() => undefined).then(() => taskFn());
+    pendingSessionOpsRef.current.set(sessionId, next);
+    next.finally(() => {
+      if (pendingSessionOpsRef.current.get(sessionId) === next) {
+        pendingSessionOpsRef.current.delete(sessionId);
+      }
+    });
+    return next;
+  }, []);
 
   const isSessionExamSubmitted = useCallback(
     (session, history = examHistoryRef.current) => {
@@ -93,30 +139,139 @@ function AppContent() {
     document.title = getPageTitle(currentPage);
   }, [currentPage]);
 
+  // Reset in-memory state immediately whenever auth scope changes (sign-in, sign-out, account switch).
   useEffect(() => {
-    if (isAuthLoading || !activeScope || hydratedScope === activeScope) {
+    if (isAuthLoading || !activeScope) {
       return;
     }
 
-    const nextProgress = loadPracticeProgress(activeUid);
-    const nextHistory = loadExamHistory(activeUid);
-    const nextSessions = nextProgress.practiceSessions || [];
+    if (hydratedScope === activeScope) {
+      return;
+    }
 
-    practiceSessionsRef.current = nextSessions;
-    examHistoryRef.current = nextHistory;
+    const requestId = hydrationRequestIdRef.current + 1;
+    hydrationRequestIdRef.current = requestId;
+
     isCreatingSessionRef.current = false;
+    pendingSessionOpsRef.current.clear();
+    assignedWordIdsRef.current = [];
+    learnedWordIdsRef.current = [];
+    wordStatusesRef.current = {};
+    practiceSessionsRef.current = [];
+    examHistoryRef.current = [];
+    archiveExamHistoryRef.current = [];
 
-    setAssignedWordIds(nextProgress.assignedWordIds);
-    setLearnedWordIds(nextProgress.learnedWordIds);
-    setWordStatuses(nextProgress.wordStatuses || {});
-    setPracticeSessions(nextSessions);
-    setExamHistory(nextHistory);
+    setAssignedWordIds([]);
+    setLearnedWordIds([]);
+    setWordStatuses({});
+    setPracticeSessions([]);
+    setExamHistory([]);
+    setArchiveExamHistory([]);
+    setLearningDataError('');
+    setPracticeSyncError('');
 
-    setHydratedScope(activeScope);
-  }, [isAuthLoading, activeScope, activeUid, hydratedScope]);
+    if (!activeUid) {
+      const nextProgress = loadPracticeProgress(null);
+      const nextHistory = loadExamHistory(null);
+      const nextArchiveHistory = loadArchiveExamHistory(null);
+      const nextSessions = nextProgress.practiceSessions || [];
 
+      assignedWordIdsRef.current = nextProgress.assignedWordIds;
+      learnedWordIdsRef.current = nextProgress.learnedWordIds;
+      wordStatusesRef.current = nextProgress.wordStatuses || {};
+      practiceSessionsRef.current = nextSessions;
+      examHistoryRef.current = nextHistory;
+      archiveExamHistoryRef.current = nextArchiveHistory;
+
+      setAssignedWordIds(nextProgress.assignedWordIds);
+      setLearnedWordIds(nextProgress.learnedWordIds);
+      setWordStatuses(nextProgress.wordStatuses || {});
+      setPracticeSessions(nextSessions);
+      setExamHistory(nextHistory);
+      setArchiveExamHistory(nextArchiveHistory);
+      setIsLearningDataLoading(false);
+      setHydratedScope(activeScope);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLearningDataLoading(true);
+
+    loadAndMigrateUserLearningData(activeUid)
+      .then((loadedState) => {
+        if (
+          cancelled ||
+          hydrationRequestIdRef.current !== requestId ||
+          activeScopeRef.current !== activeScope
+        ) {
+          return;
+        }
+
+        assignedWordIdsRef.current = loadedState.assignedWordIds;
+        learnedWordIdsRef.current = loadedState.learnedWordIds;
+        wordStatusesRef.current = loadedState.wordStatuses;
+        practiceSessionsRef.current = loadedState.practiceSessions;
+        examHistoryRef.current = loadedState.examHistory;
+        archiveExamHistoryRef.current = loadedState.archiveExamHistory;
+
+        setAssignedWordIds(loadedState.assignedWordIds);
+        setLearnedWordIds(loadedState.learnedWordIds);
+        setWordStatuses(loadedState.wordStatuses);
+        setPracticeSessions(loadedState.practiceSessions);
+        setExamHistory(loadedState.examHistory);
+        setArchiveExamHistory(loadedState.archiveExamHistory);
+        setLearningDataError('');
+        setHydratedScope(activeScope);
+      })
+      .catch((error) => {
+        if (
+          cancelled ||
+          hydrationRequestIdRef.current !== requestId ||
+          activeScopeRef.current !== activeScope
+        ) {
+          return;
+        }
+        setLearningDataError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load your saved learning data from Cloud Firestore.'
+        );
+      })
+      .finally(() => {
+        if (
+          !cancelled &&
+          hydrationRequestIdRef.current === requestId &&
+          activeScopeRef.current === activeScope
+        ) {
+          setIsLearningDataLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAuthLoading,
+    activeScope,
+    activeUid,
+    hydratedScope,
+    hydrationRetryCounter,
+  ]);
+
+  const handleRetryLoadLearningData = useCallback(() => {
+    setHydratedScope(null);
+    setLearningDataError('');
+    setHydrationRetryCounter((prev) => prev + 1);
+  }, []);
+
+  // Sync localStorage cache ONLY after successful hydration for the active scope.
   useEffect(() => {
-    if (isAuthLoading || !activeScope || hydratedScope !== activeScope) {
+    if (
+      isAuthLoading ||
+      !activeScope ||
+      hydratedScope !== activeScope ||
+      learningDataError
+    ) {
       return;
     }
     savePracticeProgress(
@@ -133,6 +288,7 @@ function AppContent() {
     activeScope,
     activeUid,
     hydratedScope,
+    learningDataError,
     assignedWordIds,
     learnedWordIds,
     wordStatuses,
@@ -140,11 +296,42 @@ function AppContent() {
   ]);
 
   useEffect(() => {
-    if (isAuthLoading || !activeScope || hydratedScope !== activeScope) {
+    if (
+      isAuthLoading ||
+      !activeScope ||
+      hydratedScope !== activeScope ||
+      learningDataError
+    ) {
       return;
     }
     saveExamHistory(examHistory, activeUid);
-  }, [isAuthLoading, activeScope, activeUid, hydratedScope, examHistory]);
+  }, [
+    isAuthLoading,
+    activeScope,
+    activeUid,
+    hydratedScope,
+    learningDataError,
+    examHistory,
+  ]);
+
+  useEffect(() => {
+    if (
+      isAuthLoading ||
+      !activeScope ||
+      hydratedScope !== activeScope ||
+      learningDataError
+    ) {
+      return;
+    }
+    saveArchiveExamHistory(archiveExamHistory, activeUid);
+  }, [
+    isAuthLoading,
+    activeScope,
+    activeUid,
+    hydratedScope,
+    learningDataError,
+    archiveExamHistory,
+  ]);
 
   useEffect(() => {
     if (isAuthLoading) {
@@ -204,16 +391,58 @@ function AppContent() {
     }
   };
 
-  const handleToggleLearnedWord = (wordId) => {
-    if (!wordId) {
-      return;
-    }
-    setLearnedWordIds((prev) =>
-      prev.includes(wordId)
-        ? prev.filter((id) => id !== wordId)
-        : [...prev, wordId]
-    );
-  };
+  const handleToggleLearnedWord = useCallback(
+    async (wordId) => {
+      if (!wordId) {
+        return;
+      }
+
+      const prevLearned = learnedWordIdsRef.current;
+      const wasLearned = prevLearned.includes(wordId);
+      const nextLearned = wasLearned
+        ? prevLearned.filter((id) => id !== wordId)
+        : [...prevLearned, wordId];
+
+      learnedWordIdsRef.current = nextLearned;
+      setLearnedWordIds(nextLearned);
+      setPracticeSyncError('');
+
+      if (!activeUid) {
+        return;
+      }
+
+      const targetUid = activeUid;
+      const activeSession = practiceSessionsRef.current.find(
+        (session) =>
+          session.status === 'in_progress' &&
+          Array.isArray(session.wordIds) &&
+          session.wordIds.includes(wordId)
+      );
+
+      try {
+        if (wasLearned) {
+          await removeLearnedVocabularyWordInFirestore(targetUid, wordId);
+        } else {
+          await upsertLearnedVocabularyWordInFirestore(targetUid, wordId, {
+            status: wordStatusesRef.current[wordId] || 'learned',
+            sourceSessionId: activeSession?.id || null,
+            existsAlready: false,
+          });
+        }
+      } catch (error) {
+        if (activeScopeRef.current === targetUid) {
+          learnedWordIdsRef.current = prevLearned;
+          setLearnedWordIds(prevLearned);
+          setPracticeSyncError(
+            error instanceof Error
+              ? error.message
+              : 'Could not update learned vocabulary in Cloud Firestore.'
+          );
+        }
+      }
+    },
+    [activeUid]
+  );
 
   const handleStartPracticeSession = useCallback(
     (levelCode, { allowPartial = false } = {}) => {
@@ -244,8 +473,8 @@ function AppContent() {
       }
 
       const excludedIds = getAllAssignedWordIds({
-        assignedWordIds,
-        learnedWordIds,
+        assignedWordIds: assignedWordIdsRef.current,
+        learnedWordIds: learnedWordIdsRef.current,
         practiceSessions: currentSessions,
       });
 
@@ -264,6 +493,7 @@ function AppContent() {
       }
 
       isCreatingSessionRef.current = true;
+      setPracticeSyncError('');
       const selectedWords = eligibleWords.slice(0, DAILY_SESSION_LIMIT);
       const nowIso = new Date().toISOString();
       const newSession = {
@@ -284,107 +514,276 @@ function AppContent() {
       practiceSessionsRef.current = nextSessions;
       setPracticeSessions(nextSessions);
 
-      window.setTimeout(() => {
-        isCreatingSessionRef.current = false;
-      }, 0);
+      if (!activeUid) {
+        window.setTimeout(() => {
+          isCreatingSessionRef.current = false;
+        }, 0);
+        return newSession;
+      }
+
+      const targetUid = activeUid;
+      enqueueSessionOp(newSession.id, () =>
+        createPracticeSessionInFirestore(targetUid, newSession)
+      )
+        .catch((error) => {
+          if (activeScopeRef.current !== targetUid) {
+            return;
+          }
+          const rolledBack = practiceSessionsRef.current.filter(
+            (session) => session.id !== newSession.id
+          );
+          practiceSessionsRef.current = rolledBack;
+          setPracticeSessions(rolledBack);
+          setPracticeSyncError(
+            error instanceof Error
+              ? error.message
+              : 'Could not start and save your practice session to Cloud Firestore.'
+          );
+        })
+        .finally(() => {
+          isCreatingSessionRef.current = false;
+        });
 
       return newSession;
     },
-    [assignedWordIds, learnedWordIds, vocabularyList, isSessionExamSubmitted]
+    [activeUid, vocabularyList, isSessionExamSubmitted, enqueueSessionOp]
   );
 
-  const handleUpdatePracticeSessionIndex = useCallback((sessionId, nextIndex) => {
-    if (!sessionId || !Number.isInteger(nextIndex) || nextIndex < 0) {
-      return;
-    }
-
-    let didUpdate = false;
-    const nextSessions = practiceSessionsRef.current.map((session) => {
-      if (session.id !== sessionId || session.status !== 'in_progress') {
-        return session;
+  const handleUpdatePracticeSessionIndex = useCallback(
+    (sessionId, nextIndex) => {
+      if (!sessionId || !Number.isInteger(nextIndex) || nextIndex < 0) {
+        return;
       }
-      const clampedIndex = Math.min(nextIndex, session.wordIds.length - 1);
-      if (clampedIndex === session.currentIndex) {
-        return session;
-      }
-      didUpdate = true;
-      return {
-        ...session,
-        currentIndex: clampedIndex,
-        updatedAt: new Date().toISOString(),
-      };
-    });
 
-    if (!didUpdate) {
-      return;
-    }
-
-    practiceSessionsRef.current = nextSessions;
-    setPracticeSessions(nextSessions);
-  }, []);
-
-  const handleCompletePracticeSession = useCallback((sessionId) => {
-    if (!sessionId) {
-      return;
-    }
-
-    const targetSession = practiceSessionsRef.current.find(
-      (session) => session.id === sessionId
-    );
-    if (!targetSession || targetSession.status === 'completed') {
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const nextSessions = practiceSessionsRef.current.map((session) =>
-      session.id === sessionId
-        ? {
-            ...session,
-            status: 'completed',
-            examSubmitted: Boolean(session.examSubmitted),
-            examAttemptIds: Array.isArray(session.examAttemptIds)
-              ? session.examAttemptIds
-              : [],
-            updatedAt: nowIso,
-            completedAt: nowIso,
-          }
-        : session
-    );
-
-    practiceSessionsRef.current = nextSessions;
-    setPracticeSessions(nextSessions);
-    setAssignedWordIds((prev) => mergeUniqueIds(prev, targetSession.wordIds));
-    setLearnedWordIds((prev) => mergeUniqueIds(prev, targetSession.wordIds));
-  }, []);
-
-  const handleSaveExamAttempt = useCallback((attempt) => {
-    if (!attempt || !attempt.id) {
-      return;
-    }
-
-    setExamHistory((prev) => {
-      const next = [attempt, ...prev];
-      examHistoryRef.current = next;
-      return next;
-    });
-
-    if (attempt.practiceSessionId) {
-      const nowIso = new Date().toISOString();
+      let updatedSession = null;
       const nextSessions = practiceSessionsRef.current.map((session) => {
-        if (session.id !== attempt.practiceSessionId) {
+        if (session.id !== sessionId || session.status !== 'in_progress') {
           return session;
         }
-        return {
+        const clampedIndex = Math.min(nextIndex, session.wordIds.length - 1);
+        if (clampedIndex === session.currentIndex) {
+          return session;
+        }
+        updatedSession = {
           ...session,
-          examSubmitted: true,
-          examAttemptIds: mergeUniqueIds(session.examAttemptIds || [], [attempt.id]),
-          updatedAt: nowIso,
+          currentIndex: clampedIndex,
+          updatedAt: new Date().toISOString(),
         };
+        return updatedSession;
       });
+
+      if (!updatedSession) {
+        return;
+      }
+
       practiceSessionsRef.current = nextSessions;
       setPracticeSessions(nextSessions);
-    }
-  }, []);
+
+      if (activeUid) {
+        const targetUid = activeUid;
+        const snapshotSession = updatedSession;
+        enqueueSessionOp(sessionId, () =>
+          updatePracticeSessionIndexInFirestore(
+            targetUid,
+            snapshotSession,
+            snapshotSession.currentIndex
+          )
+        ).catch((error) => {
+          if (activeScopeRef.current === targetUid) {
+            setPracticeSyncError(
+              error instanceof Error
+                ? error.message
+                : 'Could not sync your current card position.'
+            );
+          }
+        });
+      }
+    },
+    [activeUid, enqueueSessionOp]
+  );
+
+  const handleCompletePracticeSession = useCallback(
+    async (sessionId) => {
+      if (!sessionId) {
+        return null;
+      }
+
+      const targetSession = practiceSessionsRef.current.find(
+        (session) => session.id === sessionId
+      );
+      if (!targetSession || targetSession.status === 'completed') {
+        return targetSession || null;
+      }
+
+      const nowIso = new Date().toISOString();
+      const completedSessionPayload = {
+        ...targetSession,
+        status: 'completed',
+        examSubmitted: Boolean(targetSession.examSubmitted),
+        examAttemptIds: Array.isArray(targetSession.examAttemptIds)
+          ? targetSession.examAttemptIds
+          : [],
+        updatedAt: nowIso,
+        completedAt: nowIso,
+      };
+
+      if (activeUid) {
+        const targetUid = activeUid;
+        await enqueueSessionOp(sessionId, () =>
+          completePracticeSessionInFirestore(targetUid, completedSessionPayload, {
+            existingLearnedIds: learnedWordIdsRef.current,
+            wordStatuses: wordStatusesRef.current,
+          })
+        );
+        if (activeScopeRef.current !== targetUid) {
+          return null;
+        }
+      }
+
+      const nextSessions = practiceSessionsRef.current.map((session) =>
+        session.id === sessionId ? completedSessionPayload : session
+      );
+
+      practiceSessionsRef.current = nextSessions;
+      setPracticeSessions(nextSessions);
+
+      const nextAssigned = mergeUniqueIds(
+        assignedWordIdsRef.current,
+        targetSession.wordIds
+      );
+      assignedWordIdsRef.current = nextAssigned;
+      setAssignedWordIds(nextAssigned);
+
+      const nextLearned = mergeUniqueIds(
+        learnedWordIdsRef.current,
+        targetSession.wordIds
+      );
+      learnedWordIdsRef.current = nextLearned;
+      setLearnedWordIds(nextLearned);
+
+      return completedSessionPayload;
+    },
+    [activeUid, enqueueSessionOp]
+  );
+
+  const handleSaveExamAttempt = useCallback(
+    async (attempt) => {
+      if (!attempt || !attempt.id) {
+        return null;
+      }
+
+      const attemptWithMeta = {
+        ...attempt,
+        examType: 'daily',
+        attemptNumber:
+          attempt.attemptNumber ||
+          computeNextAttemptNumber(examHistoryRef.current, {
+            examType: 'daily',
+            practiceSessionId: attempt.practiceSessionId || null,
+          }),
+      };
+
+      let savedAttempt = attemptWithMeta;
+      const linkedSession = attemptWithMeta.practiceSessionId
+        ? practiceSessionsRef.current.find(
+            (session) => session.id === attemptWithMeta.practiceSessionId
+          ) || null
+        : null;
+
+      if (activeUid) {
+        const targetUid = activeUid;
+        const persistFn = () =>
+          saveExamResultInFirestore(targetUid, attemptWithMeta, {
+            linkedSession,
+            existingAttempts: examHistoryRef.current,
+          });
+
+        savedAttempt = linkedSession
+          ? await enqueueSessionOp(linkedSession.id, persistFn)
+          : await persistFn();
+
+        if (activeScopeRef.current !== targetUid || !savedAttempt) {
+          return null;
+        }
+      }
+
+      setExamHistory((prev) => {
+        if (prev.some((item) => item.id === savedAttempt.id)) {
+          return prev;
+        }
+        const next = [savedAttempt, ...prev];
+        examHistoryRef.current = next;
+        return next;
+      });
+
+      if (savedAttempt.practiceSessionId) {
+        const nowIso = new Date().toISOString();
+        const nextSessions = practiceSessionsRef.current.map((session) => {
+          if (session.id !== savedAttempt.practiceSessionId) {
+            return session;
+          }
+          return {
+            ...session,
+            examSubmitted: true,
+            examAttemptIds: mergeUniqueIds(session.examAttemptIds || [], [
+              savedAttempt.id,
+            ]),
+            updatedAt: nowIso,
+          };
+        });
+        practiceSessionsRef.current = nextSessions;
+        setPracticeSessions(nextSessions);
+      }
+
+      return savedAttempt;
+    },
+    [activeUid, enqueueSessionOp]
+  );
+
+  const handleSaveArchiveExamAttempt = useCallback(
+    async (attempt) => {
+      if (!attempt || !attempt.id) {
+        return null;
+      }
+
+      const attemptWithMeta = {
+        ...attempt,
+        examType: 'archive',
+        practiceSessionId: null,
+        attemptNumber:
+          attempt.attemptNumber ||
+          computeNextAttemptNumber(archiveExamHistoryRef.current, {
+            examType: 'archive',
+            practiceSessionId: null,
+          }),
+      };
+
+      let savedAttempt = attemptWithMeta;
+
+      if (activeUid) {
+        const targetUid = activeUid;
+        savedAttempt = await saveExamResultInFirestore(targetUid, attemptWithMeta, {
+          linkedSession: null,
+          existingAttempts: archiveExamHistoryRef.current,
+        });
+        if (activeScopeRef.current !== targetUid || !savedAttempt) {
+          return null;
+        }
+      }
+
+      setArchiveExamHistory((prev) => {
+        if (prev.some((item) => item.id === savedAttempt.id)) {
+          return prev;
+        }
+        const next = [savedAttempt, ...prev];
+        archiveExamHistoryRef.current = next;
+        return next;
+      });
+
+      return savedAttempt;
+    },
+    [activeUid]
+  );
 
   const handleOpenPendingExam = () => {
     if (pendingExamSession?.level && pendingExamSession.level !== selectedLevel) {
@@ -393,28 +792,54 @@ function AppContent() {
     handleNavigate('exam');
   };
 
-  const handleSetWordStatus = (wordId, nextStatus) => {
-    if (!wordId) {
-      return;
-    }
-    const normalized =
-      nextStatus === 'difficult' || nextStatus === 'mastered'
-        ? nextStatus
-        : 'learned';
+  const handleSetWordStatus = useCallback(
+    async (wordId, nextStatus) => {
+      if (!wordId) {
+        return;
+      }
+      const normalized =
+        nextStatus === 'difficult' || nextStatus === 'mastered'
+          ? nextStatus
+          : 'learned';
 
-    setWordStatuses((prev) => {
-      const updated = { ...prev };
+      const prevStatuses = wordStatusesRef.current;
+      const updated = { ...prevStatuses };
       if (normalized === 'learned') {
         delete updated[wordId];
       } else {
         updated[wordId] = normalized;
       }
-      return updated;
-    });
-  };
+
+      wordStatusesRef.current = updated;
+      setWordStatuses(updated);
+
+      if (!activeUid) {
+        return;
+      }
+
+      const targetUid = activeUid;
+      try {
+        await upsertLearnedVocabularyWordInFirestore(targetUid, wordId, {
+          status: normalized,
+          existsAlready: learnedWordIdsRef.current.includes(wordId),
+        });
+      } catch (error) {
+        if (activeScopeRef.current === targetUid) {
+          wordStatusesRef.current = prevStatuses;
+          setWordStatuses(prevStatuses);
+        }
+        throw error;
+      }
+    },
+    [activeUid]
+  );
 
   const isWorkspaceHydrated =
-    !isAuthLoading && Boolean(activeScope) && hydratedScope === activeScope;
+    !isAuthLoading &&
+    !isLearningDataLoading &&
+    !learningDataError &&
+    Boolean(activeScope) &&
+    hydratedScope === activeScope;
 
   const renderPage = () => {
     switch (currentPage) {
@@ -442,6 +867,49 @@ function AppContent() {
         return <AboutPage onNavigate={handleNavigate} />;
       default:
         break;
+    }
+
+    if (learningDataError) {
+      return (
+        <div
+          role="alert"
+          className="mx-auto max-w-2xl rounded-xl border border-red-200 bg-white p-6 sm:p-8 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle
+              className="mt-0.5 h-5 w-5 shrink-0 text-red-700"
+              aria-hidden="true"
+            />
+            <div>
+              <h2 className="font-display text-xl font-semibold text-slate-900">
+                Could not load your saved learning progress
+              </h2>
+              <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                {learningDataError}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleRetryLoadLearningData}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleNavigate('account')}
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+            >
+              View Account
+            </button>
+          </div>
+        </div>
+      );
     }
 
     if (!isWorkspaceHydrated) {
@@ -479,6 +947,8 @@ function AppContent() {
             learnedWordIds={learnedWordIds}
             practiceSessions={practiceSessions}
             pendingExamSession={pendingExamSession}
+            practiceSyncError={practiceSyncError}
+            onClearPracticeSyncError={() => setPracticeSyncError('')}
             onStartPracticeSession={handleStartPracticeSession}
             onUpdateSessionIndex={handleUpdatePracticeSessionIndex}
             onToggleLearnedWord={handleToggleLearnedWord}
@@ -499,6 +969,8 @@ function AppContent() {
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
+            archiveExamHistory={archiveExamHistory}
+            onSaveArchiveExamAttempt={handleSaveArchiveExamAttempt}
             onSetWordStatus={handleSetWordStatus}
             initialRevisionMode={false}
             onNavigate={handleNavigate}
@@ -512,6 +984,8 @@ function AppContent() {
             vocabularyList={vocabularyList}
             learnedWordIds={learnedWordIds}
             wordStatuses={wordStatuses}
+            archiveExamHistory={archiveExamHistory}
+            onSaveArchiveExamAttempt={handleSaveArchiveExamAttempt}
             onSetWordStatus={handleSetWordStatus}
             initialRevisionMode={true}
             onNavigate={handleNavigate}
