@@ -12,6 +12,7 @@ export const NAV_ITEMS = [
   { id: 'vocabulary', label: 'Vocabulary' },
   { id: 'expressions', label: 'Expressions' },
   { id: 'archive', label: 'Archive' },
+  { id: 'progress', label: 'Progress' },
   { id: 'about', label: 'About' },
 ];
 

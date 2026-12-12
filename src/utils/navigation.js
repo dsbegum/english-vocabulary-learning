@@ -18,6 +18,9 @@ export function getPageTitle(pageId) {
   if (pageId === 'revision') {
     return `Revision Mode · ${APP_INFO.name}`;
   }
+  if (pageId === 'progress') {
+    return `Progress Dashboard · ${APP_INFO.name}`;
+  }
   if (pageId === 'placement-test') {
     return `Placement Test · ${APP_INFO.name}`;
   }

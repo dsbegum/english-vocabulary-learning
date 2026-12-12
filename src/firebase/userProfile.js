@@ -140,6 +140,12 @@ export async function updateUserSelectedLevel(user, level) {
     return null;
   }
 
+  if (auth.currentUser?.uid && auth.currentUser.uid !== user.uid) {
+    throw new Error(
+      'Permission denied: your active account does not match the target profile.'
+    );
+  }
+
   const validLevel = normalizeSelectedLevel(level);
   if (!validLevel) {
     throw new Error('Please select a valid CEFR level (A1–C2).');

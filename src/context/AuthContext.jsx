@@ -153,8 +153,11 @@ export function AuthProvider({ children }) {
   const saveSelectedLevel = useCallback(
     async (level) => {
       const validLevel = normalizeSelectedLevel(level);
-      if (!validLevel || !currentUser?.uid) {
-        return null;
+      if (!validLevel) {
+        throw new Error('Please select a valid CEFR level (A1–C2).');
+      }
+      if (!currentUser?.uid) {
+        throw new Error('Please sign in to save your selected CEFR level.');
       }
 
       const targetUid = currentUser.uid;
@@ -175,14 +178,14 @@ export function AuthProvider({ children }) {
         }
         return validLevel;
       } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Could not save your selected level.';
         if (activeUidRef.current === targetUid) {
-          setProfileError(
-            error instanceof Error
-              ? error.message
-              : 'Could not save your selected level.'
-          );
+          setProfileError(message);
         }
-        return null;
+        throw new Error(message);
       } finally {
         if (activeUidRef.current === targetUid) {
           setIsSavingLevel(false);

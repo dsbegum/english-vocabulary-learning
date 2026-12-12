@@ -18,6 +18,7 @@ import {
   hasFirestoreMigrationCompleted,
   loadArchiveExamHistory,
   loadExamHistory,
+  loadPlacementResults,
   loadPracticeProgress,
   markFirestoreMigrationCompleted,
   mergeUniqueIds,
@@ -36,6 +37,7 @@ const USERS_COLLECTION = 'users';
 const LEARNED_VOCAB_SUBCOLLECTION = 'learnedVocabulary';
 const PRACTICE_SESSIONS_SUBCOLLECTION = 'practiceSessions';
 const EXAM_RESULTS_SUBCOLLECTION = 'examResults';
+const PLACEMENT_RESULTS_SUBCOLLECTION = 'placementResults';
 
 const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
 const VALID_EXAM_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'MIXED']);
@@ -482,6 +484,119 @@ export function buildExamResultPayload(
   };
 }
 
+export function computeNextPlacementAttemptNumber(existingResults = []) {
+  const valid = (existingResults || []).filter(Boolean);
+  if (valid.length === 0) {
+    return 1;
+  }
+  const maxAttemptNum = valid.reduce((max, item) => {
+    const num = Number(item.attemptNumber);
+    return Number.isInteger(num) && num > max ? num : max;
+  }, 0);
+  return Math.max(valid.length, maxAttemptNum) + 1;
+}
+
+function sanitizePlacementBreakdownForFirestore(levelBreakdown) {
+  if (!Array.isArray(levelBreakdown)) {
+    return [];
+  }
+  return levelBreakdown
+    .slice(0, 6)
+    .map((item) => {
+      const level = normalizeCefrLevel(item?.level, '');
+      if (!level) {
+        return null;
+      }
+      const total = clampInt(item?.total, 0, 20, 0);
+      const correct = clampInt(item?.correct, 0, total, 0);
+      const incorrect = Math.max(0, total - correct);
+      const percentage = total > 0 ? Math.round((correct / total) * 100) : 0;
+      return {
+        level,
+        correct,
+        total,
+        incorrect,
+        percentage,
+      };
+    })
+    .filter(Boolean);
+}
+
+function sanitizePlacementAnswersForFirestore(answers) {
+  if (!Array.isArray(answers)) {
+    return [];
+  }
+  return answers.slice(0, 60).map((item) => ({
+    questionId: clampString(item?.questionId || '', 128, 'q'),
+    wordId: clampString(item?.wordId || '', 128, ''),
+    word: clampString(item?.word || '', 120, ''),
+    level: normalizeCefrLevel(item?.level, 'A1'),
+    questionType:
+      item?.questionType === 'sentence-completion'
+        ? 'sentence-completion'
+        : 'definition',
+    selectedAnswer: clampString(item?.selectedAnswer || '', 200, ''),
+    correctAnswer: clampString(item?.correctAnswer || '', 200, ''),
+    isCorrect: Boolean(item?.isCorrect),
+  }));
+}
+
+export function buildPlacementResultPayload(
+  uid,
+  result,
+  { attemptNumber = null } = {}
+) {
+  const resultId = sanitizeFirestoreId(result?.id, 'placement');
+  const answers = sanitizePlacementAnswersForFirestore(result?.answers);
+  const levelBreakdown = sanitizePlacementBreakdownForFirestore(
+    result?.levelBreakdown
+  );
+
+  const totalQuestions = clampInt(
+    result?.totalQuestions,
+    1,
+    60,
+    Math.max(1, answers.length)
+  );
+  const correctCount = clampInt(
+    result?.correctCount,
+    0,
+    totalQuestions,
+    Math.min(totalQuestions, answers.filter((a) => a.isCorrect).length)
+  );
+  const incorrectCount = Math.max(0, totalQuestions - correctCount);
+  const scorePercentage = clampNumber(
+    result?.scorePercentage,
+    0,
+    100,
+    Math.round((correctCount / totalQuestions) * 100)
+  );
+  const resolvedAttemptNumber = clampInt(
+    attemptNumber ?? result?.attemptNumber,
+    1,
+    10000,
+    1
+  );
+  const nowIso = new Date().toISOString();
+
+  return {
+    uid,
+    id: resultId,
+    attemptNumber: resolvedAttemptNumber,
+    estimatedLevel: normalizeCefrLevel(result?.estimatedLevel, 'A1'),
+    hasInconsistentLowerLevels: Boolean(result?.hasInconsistentLowerLevels),
+    correctCount,
+    incorrectCount,
+    totalQuestions,
+    scorePercentage,
+    levelBreakdown,
+    answers,
+    completedAt: clampString(result?.completedAt || nowIso, 64, nowIso),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 function docToPracticeSession(docData) {
   if (!docData || typeof docData !== 'object') {
     return null;
@@ -562,10 +677,49 @@ function docToExamResult(docData) {
   };
 }
 
+function docToPlacementResult(docData) {
+  if (!docData || typeof docData !== 'object') {
+    return null;
+  }
+  const id = clampString(docData.id, 128, '');
+  const completedAt =
+    clampString(docData.completedAt, 64, '') ||
+    timestampToIso(docData.createdAt, '');
+  if (!id || !completedAt) {
+    return null;
+  }
+  const totalQuestions = clampInt(docData.totalQuestions, 1, 60, 12);
+  const correctCount = clampInt(docData.correctCount, 0, totalQuestions, 0);
+  const incorrectCount = Math.max(0, totalQuestions - correctCount);
+  const scorePercentage = clampNumber(
+    docData.scorePercentage,
+    0,
+    100,
+    Math.round((correctCount / totalQuestions) * 100)
+  );
+
+  return {
+    id,
+    attemptNumber: clampInt(docData.attemptNumber, 1, 10000, 1),
+    estimatedLevel: normalizeCefrLevel(docData.estimatedLevel, 'A1'),
+    hasInconsistentLowerLevels: Boolean(docData.hasInconsistentLowerLevels),
+    correctCount,
+    incorrectCount,
+    totalQuestions,
+    scorePercentage,
+    levelBreakdown: sanitizePlacementBreakdownForFirestore(
+      docData.levelBreakdown
+    ),
+    answers: Array.isArray(docData.answers) ? docData.answers : [],
+    completedAt,
+  };
+}
+
 export function buildAppLearningState({
   learnedDocs = [],
   sessionDocs = [],
   examResultDocs = [],
+  placementResultDocs = [],
 } = {}) {
   const learnedWordIds = [];
   const wordStatuses = {};
@@ -608,6 +762,11 @@ export function buildAppLearningState({
     (attempt) => attempt.examType === 'archive'
   );
 
+  const placementResults = placementResultDocs
+    .map(docToPlacementResult)
+    .filter(Boolean)
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+
   return {
     assignedWordIds,
     learnedWordIds: mergeUniqueIds([], learnedWordIds),
@@ -615,6 +774,7 @@ export function buildAppLearningState({
     practiceSessions,
     examHistory,
     archiveExamHistory,
+    placementResults,
   };
 }
 
@@ -793,12 +953,15 @@ export async function loadUserLearningData(uid) {
       learnedDocs: [],
       sessionDocs: [],
       examResultDocs: [],
+      placementResultDocs: [],
+      placementSyncAvailable: true,
     };
   }
 
   const learnedPath = `${USERS_COLLECTION}/${uid}/${LEARNED_VOCAB_SUBCOLLECTION}`;
   const sessionsPath = `${USERS_COLLECTION}/${uid}/${PRACTICE_SESSIONS_SUBCOLLECTION}`;
   const examResultsPath = `${USERS_COLLECTION}/${uid}/${EXAM_RESULTS_SUBCOLLECTION}`;
+  const placementResultsPath = `${USERS_COLLECTION}/${uid}/${PLACEMENT_RESULTS_SUBCOLLECTION}`;
 
   const learnedQuery = query(
     collection(db, USERS_COLLECTION, uid, LEARNED_VOCAB_SUBCOLLECTION),
@@ -814,39 +977,109 @@ export async function loadUserLearningData(uid) {
     orderBy('completedAt', 'desc'),
     limit(500)
   );
+  const placementResultsQuery = query(
+    collection(db, USERS_COLLECTION, uid, PLACEMENT_RESULTS_SUBCOLLECTION),
+    orderBy('completedAt', 'desc'),
+    limit(100)
+  );
 
-  const [learnedSnap, sessionsSnap, examResultsSnap] = await Promise.all([
-    getDocs(learnedQuery).catch((error) =>
-      handleFirestoreError(
-        error,
-        OperationType.LIST,
-        learnedPath,
-        'Could not load your learned vocabulary from Cloud Firestore.'
-      )
-    ),
-    getDocs(sessionsQuery).catch((error) =>
-      handleFirestoreError(
-        error,
-        OperationType.LIST,
-        sessionsPath,
-        'Could not load your daily practice sessions from Cloud Firestore.'
-      )
-    ),
-    getDocs(examResultsQuery).catch((error) =>
-      handleFirestoreError(
-        error,
-        OperationType.LIST,
-        examResultsPath,
-        'Could not load your exam results from Cloud Firestore.'
-      )
-    ),
-  ]);
+  let placementSyncAvailable = true;
+
+  const [learnedSnap, sessionsSnap, examResultsSnap, placementSnap] =
+    await Promise.all([
+      getDocs(learnedQuery).catch((error) =>
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          learnedPath,
+          'Could not load your learned vocabulary from Cloud Firestore.'
+        )
+      ),
+      getDocs(sessionsQuery).catch((error) =>
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          sessionsPath,
+          'Could not load your daily practice sessions from Cloud Firestore.'
+        )
+      ),
+      getDocs(examResultsQuery).catch((error) =>
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          examResultsPath,
+          'Could not load your exam results from Cloud Firestore.'
+        )
+      ),
+      getDocs(placementResultsQuery).catch((error) => {
+        if (error?.code === 'permission-denied') {
+          placementSyncAvailable = false;
+          console.warn(
+            `Firestore placementResults read skipped (rules not yet deployed for ${placementResultsPath}). Falling back to browser cache.`
+          );
+          return null;
+        }
+        return handleFirestoreError(
+          error,
+          OperationType.LIST,
+          placementResultsPath,
+          'Could not load your placement test results from Cloud Firestore.'
+        );
+      }),
+    ]);
 
   return {
     learnedDocs: learnedSnap.docs.map((d) => d.data()),
     sessionDocs: sessionsSnap.docs.map((d) => d.data()),
     examResultDocs: examResultsSnap.docs.map((d) => d.data()),
+    placementResultDocs: placementSnap
+      ? placementSnap.docs.map((d) => d.data())
+      : [],
+    placementSyncAvailable,
   };
+}
+
+export function preparePlacementMigrationOperations({
+  uid,
+  remotePlacementResultDocs = [],
+  localPlacementResults = [],
+} = {}) {
+  if (!uid || !Array.isArray(localPlacementResults) || localPlacementResults.length === 0) {
+    return [];
+  }
+
+  const remoteById = new Map(
+    remotePlacementResultDocs
+      .filter((docItem) => docItem?.id)
+      .map((docItem) => [docItem.id, docItem])
+  );
+
+  const existingRemote = [...remoteById.values()];
+  const sortedLocal = [...localPlacementResults].sort((a, b) =>
+    String(a?.completedAt || '').localeCompare(String(b?.completedAt || ''))
+  );
+
+  const operations = [];
+  for (const result of sortedLocal) {
+    const safeId = sanitizeFirestoreId(result?.id, 'placement');
+    if (remoteById.has(safeId)) {
+      continue;
+    }
+    const nextNumber = computeNextPlacementAttemptNumber(existingRemote);
+    const payload = buildPlacementResultPayload(uid, result, {
+      attemptNumber: result?.attemptNumber || nextNumber,
+    });
+    operations.push({
+      kind: 'set',
+      subcollection: PLACEMENT_RESULTS_SUBCOLLECTION,
+      docId: payload.id,
+      payload,
+    });
+    existingRemote.push(payload);
+    remoteById.set(payload.id, payload);
+  }
+
+  return operations;
 }
 
 export async function loadAndMigrateUserLearningData(uid) {
@@ -854,8 +1087,13 @@ export async function loadAndMigrateUserLearningData(uid) {
     return buildAppLearningState();
   }
 
-  let { learnedDocs, sessionDocs, examResultDocs } =
-    await loadUserLearningData(uid);
+  let {
+    learnedDocs,
+    sessionDocs,
+    examResultDocs,
+    placementResultDocs,
+    placementSyncAvailable,
+  } = await loadUserLearningData(uid);
 
   const alreadyMigrated = hasFirestoreMigrationCompleted(uid);
 
@@ -903,17 +1141,60 @@ export async function loadAndMigrateUserLearningData(uid) {
       learnedDocs = refreshed.learnedDocs;
       sessionDocs = refreshed.sessionDocs;
       examResultDocs = refreshed.examResultDocs;
+      placementResultDocs = refreshed.placementResultDocs;
+      placementSyncAvailable = refreshed.placementSyncAvailable;
     }
 
     // Only mark migration complete after Firestore confirmation (or when no local records need migration).
     markFirestoreMigrationCompleted(uid);
   }
 
-  return buildAppLearningState({
+  const localPlacementResults = loadPlacementResults(uid);
+  if (placementSyncAvailable && localPlacementResults.length > 0) {
+    const placementOps = preparePlacementMigrationOperations({
+      uid,
+      remotePlacementResultDocs: placementResultDocs,
+      localPlacementResults,
+    });
+    if (placementOps.length > 0) {
+      const batch = writeBatch(db);
+      for (const op of placementOps.slice(0, MAX_BATCH_OPERATIONS)) {
+        const ref = doc(db, USERS_COLLECTION, uid, op.subcollection, op.docId);
+        batch.set(ref, op.payload);
+      }
+      try {
+        await batch.commit();
+        const refreshed = await loadUserLearningData(uid);
+        placementResultDocs = refreshed.placementResultDocs;
+        placementSyncAvailable = refreshed.placementSyncAvailable;
+      } catch (error) {
+        if (error?.code === 'permission-denied') {
+          placementSyncAvailable = false;
+        } else {
+          handleFirestoreError(
+            error,
+            OperationType.WRITE,
+            `${USERS_COLLECTION}/${uid}/${PLACEMENT_RESULTS_SUBCOLLECTION}`,
+            'Could not sync your local placement results to Cloud Firestore.'
+          );
+        }
+      }
+    }
+  }
+
+  const state = buildAppLearningState({
     learnedDocs,
     sessionDocs,
     examResultDocs,
+    placementResultDocs,
   });
+
+  // Merge uid-scoped local placement results if Firestore rules for placementResults are not yet deployed
+  if (!placementSyncAvailable && localPlacementResults.length > 0) {
+    state.placementResults = localPlacementResults;
+  }
+
+  return state;
 }
 
 export async function createPracticeSessionInFirestore(uid, session) {
@@ -1235,6 +1516,47 @@ export async function saveExamResultInFirestore(
       OperationType.CREATE,
       resultPath,
       'Could not save your exam result to Cloud Firestore.'
+    );
+  }
+}
+
+export async function savePlacementResultInFirestore(
+  uid,
+  result,
+  { existingResults = [] } = {}
+) {
+  if (!uid || !result?.id) {
+    return null;
+  }
+
+  const attemptNumber =
+    result.attemptNumber ||
+    computeNextPlacementAttemptNumber(existingResults);
+  const resultPayload = buildPlacementResultPayload(uid, result, {
+    attemptNumber,
+  });
+  const resultPath = `${USERS_COLLECTION}/${uid}/${PLACEMENT_RESULTS_SUBCOLLECTION}/${resultPayload.id}`;
+  const resultRef = doc(
+    db,
+    USERS_COLLECTION,
+    uid,
+    PLACEMENT_RESULTS_SUBCOLLECTION,
+    resultPayload.id
+  );
+
+  try {
+    await setDoc(resultRef, resultPayload);
+    return docToPlacementResult({
+      ...resultPayload,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      resultPath,
+      'Could not save your placement test result to Cloud Firestore.'
     );
   }
 }

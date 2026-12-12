@@ -2,11 +2,14 @@ const PRACTICE_STORAGE_KEY = 'english_vocab_practice_progress_v1';
 const EXAM_HISTORY_STORAGE_KEY = 'english_vocab_exam_history_v1';
 const ARCHIVE_EXAM_HISTORY_STORAGE_KEY = 'english_vocab_archive_exam_history_v1';
 const ACTIVE_EXAM_STORAGE_KEY = 'english_vocab_active_exam_v1';
+const PLACEMENT_RESULTS_STORAGE_KEY = 'english_vocab_placement_results_v1';
+const ACTIVE_PLACEMENT_VIEW_STORAGE_KEY = 'english_vocab_active_placement_view_v1';
 const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
 const FIRESTORE_MIGRATION_STORAGE_KEY = 'english_vocab_firestore_migrated_v1';
 
 const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
 const VALID_SESSION_STATUSES = new Set(['in_progress', 'completed']);
+const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
 
 export function getScopedStorageKey(baseKey, uid = null) {
   const normalizedUid = typeof uid === 'string' ? uid.trim() : '';
@@ -816,3 +819,211 @@ export function clearActiveExamProgress(uid = null) {
     // Ignore storage errors safely.
   }
 }
+
+function sanitizePlacementBreakdownItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+  const level =
+    typeof item.level === 'string' ? item.level.trim().toUpperCase() : '';
+  if (!VALID_CEFR_LEVELS.has(level)) {
+    return null;
+  }
+  const total = Math.max(0, Math.round(Number(item.total) || 0));
+  const correct = Math.min(total, Math.max(0, Math.round(Number(item.correct) || 0)));
+  const incorrect = Math.max(0, total - correct);
+  const percentage =
+    total > 0 ? Math.round((correct / total) * 100) : 0;
+
+  return {
+    level,
+    correct,
+    total,
+    incorrect,
+    percentage,
+  };
+}
+
+function sanitizePlacementAnswer(answer) {
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+    return null;
+  }
+  const word = typeof answer.word === 'string' ? answer.word.trim() : '';
+  const level =
+    typeof answer.level === 'string' ? answer.level.trim().toUpperCase() : '';
+  if (!word || !VALID_CEFR_LEVELS.has(level)) {
+    return null;
+  }
+  return {
+    questionId:
+      typeof answer.questionId === 'string' && answer.questionId.trim()
+        ? answer.questionId.trim()
+        : `placement-${word.toLowerCase()}`,
+    wordId: typeof answer.wordId === 'string' ? answer.wordId.trim() : '',
+    word,
+    level,
+    questionType:
+      answer.questionType === 'sentence-completion'
+        ? 'sentence-completion'
+        : 'definition',
+    selectedAnswer:
+      typeof answer.selectedAnswer === 'string' ? answer.selectedAnswer : '',
+    correctAnswer:
+      typeof answer.correctAnswer === 'string' ? answer.correctAnswer : word,
+    isCorrect: Boolean(answer.isCorrect),
+  };
+}
+
+export function sanitizePlacementResult(result) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return null;
+  }
+
+  const id = typeof result.id === 'string' ? result.id.trim() : '';
+  const completedAt =
+    typeof result.completedAt === 'string' ? result.completedAt.trim() : '';
+  const estimatedLevel =
+    typeof result.estimatedLevel === 'string'
+      ? result.estimatedLevel.trim().toUpperCase()
+      : '';
+
+  if (!id || !completedAt || !VALID_CEFR_LEVELS.has(estimatedLevel)) {
+    return null;
+  }
+
+  const totalQuestions = Number(result.totalQuestions);
+  const correctCount = Number(result.correctCount);
+  const incorrectCount = Number(result.incorrectCount);
+  const scorePercentage = Number(result.scorePercentage);
+
+  if (
+    !Number.isFinite(totalQuestions) ||
+    totalQuestions <= 0 ||
+    !Number.isFinite(correctCount) ||
+    correctCount < 0 ||
+    !Number.isFinite(incorrectCount) ||
+    incorrectCount < 0 ||
+    !Number.isFinite(scorePercentage) ||
+    scorePercentage < 0
+  ) {
+    return null;
+  }
+
+  const levelBreakdown = Array.isArray(result.levelBreakdown)
+    ? result.levelBreakdown.map(sanitizePlacementBreakdownItem).filter(Boolean)
+    : [];
+  const answers = Array.isArray(result.answers)
+    ? result.answers.map(sanitizePlacementAnswer).filter(Boolean)
+    : [];
+
+  const rawAttemptNumber = Number(result.attemptNumber);
+  const attemptNumber =
+    Number.isInteger(rawAttemptNumber) && rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
+
+  return {
+    id,
+    ...(attemptNumber ? { attemptNumber } : {}),
+    completedAt,
+    estimatedLevel,
+    hasInconsistentLowerLevels: Boolean(result.hasInconsistentLowerLevels),
+    correctCount: Math.min(totalQuestions, Math.round(correctCount)),
+    incorrectCount: Math.max(0, Math.round(incorrectCount)),
+    totalQuestions: Math.round(totalQuestions),
+    scorePercentage: Math.min(100, Math.max(0, Math.round(scorePercentage))),
+    levelBreakdown,
+    answers,
+  };
+}
+
+export function loadPlacementResults(uid = null) {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return [];
+  }
+
+  try {
+    const storageKey = getScopedStorageKey(PLACEMENT_RESULTS_STORAGE_KEY, uid);
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw || typeof raw !== 'string' || !raw.trim()) {
+      return [];
+    }
+
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    const seenIds = new Set();
+    const validResults = [];
+
+    for (const item of parsed) {
+      const sanitized = sanitizePlacementResult(item);
+      if (!sanitized || seenIds.has(sanitized.id)) {
+        continue;
+      }
+      seenIds.add(sanitized.id);
+      validResults.push(sanitized);
+    }
+
+    return validResults.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+  } catch {
+    return [];
+  }
+}
+
+export function savePlacementResults(results, uid = null) {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+
+  try {
+    const storageKey = getScopedStorageKey(PLACEMENT_RESULTS_STORAGE_KEY, uid);
+    const seenIds = new Set();
+    const list = [];
+    if (Array.isArray(results)) {
+      for (const item of results) {
+        const sanitized = sanitizePlacementResult(item);
+        if (!sanitized || seenIds.has(sanitized.id)) {
+          continue;
+        }
+        seenIds.add(sanitized.id);
+        list.push(sanitized);
+      }
+    }
+    list.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    window.localStorage.setItem(storageKey, JSON.stringify(list));
+  } catch {
+    // Ignore storage errors safely.
+  }
+}
+
+export function loadActivePlacementViewId(uid = null) {
+  if (typeof window === 'undefined' || !window.sessionStorage) {
+    return null;
+  }
+  try {
+    const key = getScopedStorageKey(ACTIVE_PLACEMENT_VIEW_STORAGE_KEY, uid);
+    const raw = window.sessionStorage.getItem(key);
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActivePlacementViewId(resultId, uid = null) {
+  if (typeof window === 'undefined' || !window.sessionStorage) {
+    return;
+  }
+  try {
+    const key = getScopedStorageKey(ACTIVE_PLACEMENT_VIEW_STORAGE_KEY, uid);
+    if (typeof resultId === 'string' && resultId.trim()) {
+      window.sessionStorage.setItem(key, resultId.trim());
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors safely.
+  }
+}
+

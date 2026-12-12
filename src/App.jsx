@@ -14,29 +14,35 @@ import SignInPage from './pages/SignInPage.jsx';
 import CreateAccountPage from './pages/CreateAccountPage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import PlacementTestPage from './pages/PlacementTestPage.jsx';
+import ProgressPage from './pages/ProgressPage.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import {
   completePracticeSessionInFirestore,
   computeNextAttemptNumber,
+  computeNextPlacementAttemptNumber,
   createPracticeSessionInFirestore,
   loadAndMigrateUserLearningData,
   removeLearnedVocabularyWordInFirestore,
   saveExamResultInFirestore,
+  savePlacementResultInFirestore,
   updatePracticeSessionIndexInFirestore,
   upsertLearnedVocabularyWordInFirestore,
 } from './firebase/learningData.js';
+import { normalizeSelectedLevel } from './firebase/userProfile.js';
 import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
 import {
   createPracticeSessionId,
   getAllAssignedWordIds,
   loadArchiveExamHistory,
   loadExamHistory,
+  loadPlacementResults,
   loadPracticeProgress,
   loadTabNavigationState,
   mergeUniqueIds,
   saveArchiveExamHistory,
   saveExamHistory,
+  savePlacementResults,
   savePracticeProgress,
   saveTabNavigationState,
 } from './utils/practiceStorage.js';
@@ -72,6 +78,7 @@ function AppContent() {
   const [practiceSessions, setPracticeSessions] = useState([]);
   const [examHistory, setExamHistory] = useState([]);
   const [archiveExamHistory, setArchiveExamHistory] = useState([]);
+  const [placementResults, setPlacementResults] = useState([]);
   const [hydratedScope, setHydratedScope] = useState(null);
   const [isLearningDataLoading, setIsLearningDataLoading] = useState(false);
   const [learningDataError, setLearningDataError] = useState('');
@@ -80,7 +87,7 @@ function AppContent() {
   const [hydrationRetryCounter, setHydrationRetryCounter] = useState(0);
 
   const prevAuthUidRef = useRef(null);
-  const syncedProfileUidRef = useRef(null);
+  const syncedProfileRef = useRef(null);
   const activeScopeRef = useRef(activeScope);
   activeScopeRef.current = activeScope;
   const hydrationRequestIdRef = useRef(0);
@@ -98,6 +105,8 @@ function AppContent() {
   examHistoryRef.current = examHistory;
   const archiveExamHistoryRef = useRef(archiveExamHistory);
   archiveExamHistoryRef.current = archiveExamHistory;
+  const placementResultsRef = useRef(placementResults);
+  placementResultsRef.current = placementResults;
   const isCreatingSessionRef = useRef(false);
 
   const enqueueSessionOp = useCallback((sessionId, taskFn) => {
@@ -162,6 +171,7 @@ function AppContent() {
     practiceSessionsRef.current = [];
     examHistoryRef.current = [];
     archiveExamHistoryRef.current = [];
+    placementResultsRef.current = [];
 
     setAssignedWordIds([]);
     setLearnedWordIds([]);
@@ -169,6 +179,7 @@ function AppContent() {
     setPracticeSessions([]);
     setExamHistory([]);
     setArchiveExamHistory([]);
+    setPlacementResults([]);
     setLearningDataError('');
     setPracticeSyncError('');
 
@@ -176,6 +187,7 @@ function AppContent() {
       const nextProgress = loadPracticeProgress(null);
       const nextHistory = loadExamHistory(null);
       const nextArchiveHistory = loadArchiveExamHistory(null);
+      const nextPlacementResults = loadPlacementResults(null);
       const nextSessions = nextProgress.practiceSessions || [];
 
       assignedWordIdsRef.current = nextProgress.assignedWordIds;
@@ -184,6 +196,7 @@ function AppContent() {
       practiceSessionsRef.current = nextSessions;
       examHistoryRef.current = nextHistory;
       archiveExamHistoryRef.current = nextArchiveHistory;
+      placementResultsRef.current = nextPlacementResults;
 
       setAssignedWordIds(nextProgress.assignedWordIds);
       setLearnedWordIds(nextProgress.learnedWordIds);
@@ -191,6 +204,7 @@ function AppContent() {
       setPracticeSessions(nextSessions);
       setExamHistory(nextHistory);
       setArchiveExamHistory(nextArchiveHistory);
+      setPlacementResults(nextPlacementResults);
       setIsLearningDataLoading(false);
       setHydratedScope(activeScope);
       return;
@@ -215,6 +229,7 @@ function AppContent() {
         practiceSessionsRef.current = loadedState.practiceSessions;
         examHistoryRef.current = loadedState.examHistory;
         archiveExamHistoryRef.current = loadedState.archiveExamHistory;
+        placementResultsRef.current = loadedState.placementResults || [];
 
         setAssignedWordIds(loadedState.assignedWordIds);
         setLearnedWordIds(loadedState.learnedWordIds);
@@ -222,6 +237,7 @@ function AppContent() {
         setPracticeSessions(loadedState.practiceSessions);
         setExamHistory(loadedState.examHistory);
         setArchiveExamHistory(loadedState.archiveExamHistory);
+        setPlacementResults(loadedState.placementResults || []);
         setLearningDataError('');
         setHydratedScope(activeScope);
       })
@@ -336,13 +352,32 @@ function AppContent() {
   ]);
 
   useEffect(() => {
+    if (
+      isAuthLoading ||
+      !activeScope ||
+      hydratedScope !== activeScope ||
+      learningDataError
+    ) {
+      return;
+    }
+    savePlacementResults(placementResults, activeUid);
+  }, [
+    isAuthLoading,
+    activeScope,
+    activeUid,
+    hydratedScope,
+    learningDataError,
+    placementResults,
+  ]);
+
+  useEffect(() => {
     if (isAuthLoading) {
       return;
     }
 
     if (prevAuthUidRef.current !== activeUid) {
       prevAuthUidRef.current = activeUid;
-      syncedProfileUidRef.current = null;
+      syncedProfileRef.current = null;
       if (
         activeUid &&
         initialTabState.uid === activeUid &&
@@ -358,12 +393,10 @@ function AppContent() {
       activeUid &&
       userProfile &&
       userProfile.uid === activeUid &&
-      syncedProfileUidRef.current !== activeUid
+      syncedProfileRef.current !== userProfile
     ) {
-      syncedProfileUidRef.current = activeUid;
-      if (userProfile.selectedLevel) {
-        setSelectedLevel(userProfile.selectedLevel);
-      }
+      syncedProfileRef.current = userProfile;
+      setSelectedLevel(userProfile.selectedLevel || null);
     }
   }, [isAuthLoading, activeUid, userProfile, initialTabState]);
 
@@ -389,12 +422,51 @@ function AppContent() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectLevel = (levelCode) => {
-    setSelectedLevel(levelCode);
-    if (currentUser?.uid) {
-      saveSelectedLevel(levelCode);
-    }
-  };
+  const handleSelectLevel = useCallback(
+    async (levelCode) => {
+      const validLevel = normalizeSelectedLevel(levelCode);
+      if (!validLevel) {
+        return {
+          ok: false,
+          level: selectedLevel,
+          error: 'Please select a valid CEFR level (A1–C2).',
+        };
+      }
+
+      if (!activeUid) {
+        setSelectedLevel(validLevel);
+        return { ok: true, level: validLevel };
+      }
+
+      if (validLevel === selectedLevel) {
+        return { ok: true, level: validLevel, unchanged: true };
+      }
+
+      const targetUid = activeUid;
+      try {
+        const confirmedLevel = await saveSelectedLevel(validLevel);
+        if (activeScopeRef.current !== targetUid || !confirmedLevel) {
+          return {
+            ok: false,
+            level: selectedLevel,
+            error: 'Your account state changed before the level could be saved.',
+          };
+        }
+        setSelectedLevel(confirmedLevel);
+        return { ok: true, level: confirmedLevel };
+      } catch (error) {
+        return {
+          ok: false,
+          level: selectedLevel,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Could not save your selected level to Cloud Firestore.',
+        };
+      }
+    },
+    [activeUid, saveSelectedLevel, selectedLevel]
+  );
 
   const handleToggleLearnedWord = useCallback(
     async (wordId) => {
@@ -790,10 +862,70 @@ function AppContent() {
     [activeUid]
   );
 
+  const handleSavePlacementResult = useCallback(
+    async (result) => {
+      if (!result || !result.id) {
+        return null;
+      }
+
+      const existingMatch = placementResultsRef.current.find(
+        (item) => item.id === result.id
+      );
+      if (existingMatch) {
+        return { savedResult: existingMatch, syncWarning: '' };
+      }
+
+      const resultWithMeta = {
+        ...result,
+        attemptNumber:
+          result.attemptNumber ||
+          computeNextPlacementAttemptNumber(placementResultsRef.current),
+      };
+
+      let savedResult = resultWithMeta;
+      let syncWarning = '';
+
+      if (activeUid) {
+        const targetUid = activeUid;
+        try {
+          const firestoreSaved = await savePlacementResultInFirestore(
+            targetUid,
+            resultWithMeta,
+            { existingResults: placementResultsRef.current }
+          );
+          if (activeScopeRef.current !== targetUid) {
+            return null;
+          }
+          if (firestoreSaved) {
+            savedResult = firestoreSaved;
+          }
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Unable to save placement result to Cloud Firestore.';
+          if (message.toLowerCase().includes('permission denied')) {
+            syncWarning =
+              'Saved in this browser. Deploy the updated Firestore security rules to sync placement results across devices.';
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      setPlacementResults((prev) => {
+        if (prev.some((item) => item.id === savedResult.id)) {
+          return prev;
+        }
+        const next = [savedResult, ...prev];
+        placementResultsRef.current = next;
+        return next;
+      });
+
+      return { savedResult, syncWarning };
+    },
+    [activeUid]
+  );
+
   const handleOpenPendingExam = () => {
-    if (pendingExamSession?.level && pendingExamSession.level !== selectedLevel) {
-      setSelectedLevel(pendingExamSession.level);
-    }
     handleNavigate('exam');
   };
 
@@ -861,6 +993,7 @@ function AppContent() {
         return (
           <AccountPage
             selectedLevel={selectedLevel}
+            onSelectLevel={handleSelectLevel}
             onNavigate={handleNavigate}
             onSignedOut={() => {
               setAuthStatusBanner('You have been signed out.');
@@ -870,14 +1003,6 @@ function AppContent() {
         );
       case 'about':
         return <AboutPage onNavigate={handleNavigate} />;
-      case 'placement-test':
-        return (
-          <PlacementTestPage
-            vocabularyList={vocabularyList}
-            returnPage={placementReturnPage}
-            onNavigate={handleNavigate}
-          />
-        );
       default:
         break;
     }
@@ -1018,6 +1143,33 @@ function AppContent() {
             onNavigate={handleNavigate}
             selectedLevel={selectedLevel}
             onSelectLevel={handleSelectLevel}
+          />
+        );
+      case 'placement-test':
+        return (
+          <PlacementTestPage
+            key={`placement-${activeScope}`}
+            storageUid={activeUid}
+            vocabularyList={vocabularyList}
+            selectedLevel={selectedLevel}
+            onSelectLevel={handleSelectLevel}
+            placementResults={placementResults}
+            onSavePlacementResult={handleSavePlacementResult}
+            returnPage={placementReturnPage}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'progress':
+        return (
+          <ProgressPage
+            key={`progress-${activeScope}`}
+            selectedLevel={selectedLevel}
+            vocabularyList={vocabularyList}
+            learnedWordIds={learnedWordIds}
+            wordStatuses={wordStatuses}
+            practiceSessions={practiceSessions}
+            examHistory={examHistory}
+            onNavigate={handleNavigate}
           />
         );
       case 'home':

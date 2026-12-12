@@ -330,6 +330,76 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPlacementResult(data, userId, resultId) {
+      return data.keys().hasAll([
+          'uid',
+          'id',
+          'attemptNumber',
+          'estimatedLevel',
+          'hasInconsistentLowerLevels',
+          'correctCount',
+          'incorrectCount',
+          'totalQuestions',
+          'scorePercentage',
+          'levelBreakdown',
+          'answers',
+          'completedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'id',
+          'attemptNumber',
+          'estimatedLevel',
+          'hasInconsistentLowerLevels',
+          'correctCount',
+          'incorrectCount',
+          'totalQuestions',
+          'scorePercentage',
+          'levelBreakdown',
+          'answers',
+          'completedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.id is string
+        && data.id == resultId
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.attemptNumber is int
+        && data.attemptNumber >= 1
+        && data.attemptNumber <= 10000
+        && isStrictCefrLevel(data.estimatedLevel)
+        && data.hasInconsistentLowerLevels is bool
+        && data.totalQuestions is int
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 60
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= data.totalQuestions
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0
+        && data.incorrectCount <= data.totalQuestions
+        && (data.correctCount + data.incorrectCount) == data.totalQuestions
+        && data.scorePercentage is number
+        && data.scorePercentage >= 0
+        && data.scorePercentage <= 100
+        && data.levelBreakdown is list
+        && data.levelBreakdown.size() <= 6
+        && (data.levelBreakdown.size() == 0 || data.levelBreakdown[0] is map)
+        && data.answers is list
+        && data.answers.size() <= 60
+        && (data.answers.size() == 0 || data.answers[0] is map)
+        && data.completedAt is string
+        && data.completedAt.size() >= 1
+        && data.completedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -415,6 +485,18 @@ service cloud.firestore {
         allow create: if isOwner(userId)
           && isValidId(resultId)
           && isValidExamResult(incoming(), userId, resultId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /placementResults/{resultId} {
+        allow get: if isOwner(userId) && isValidId(resultId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(resultId)
+          && isValidPlacementResult(incoming(), userId, resultId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if false;

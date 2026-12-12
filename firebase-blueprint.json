@@ -345,6 +345,96 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PlacementResult": {
+      "title": "PlacementResult",
+      "description": "A submitted optional vocabulary placement test result with preliminary CEFR estimate and six-level breakdown, stored separately from learning progress.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique placement result document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "1-based sequential placement attempt number."
+        },
+        "estimatedLevel": {
+          "type": "string",
+          "description": "Preliminary estimated CEFR level.",
+          "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
+        },
+        "hasInconsistentLowerLevels": {
+          "type": "boolean",
+          "description": "Whether higher-level accuracy exceeded lower-level foundational mastery."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total correct placement test answers."
+        },
+        "incorrectCount": {
+          "type": "integer",
+          "description": "Total incorrect placement test answers."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total questions in the placement test attempt."
+        },
+        "scorePercentage": {
+          "type": "number",
+          "description": "Overall placement test percentage (0 to 100)."
+        },
+        "levelBreakdown": {
+          "type": "array",
+          "description": "Per-level performance breakdown across A1 through C2."
+        },
+        "answers": {
+          "type": "array",
+          "description": "Submitted per-question placement answer records."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the placement test was submitted.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the placement result was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the placement result was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "id",
+        "attemptNumber",
+        "estimatedLevel",
+        "hasInconsistentLowerLevels",
+        "correctCount",
+        "incorrectCount",
+        "totalQuestions",
+        "scorePercentage",
+        "levelBreakdown",
+        "answers",
+        "completedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -363,6 +453,10 @@
     "/users/{userId}/examResults/{resultId}": {
       "schema": { "$ref": "#/entities/ExamResult" },
       "description": "Immutable daily exam and archive exam attempts belonging to a participant."
+    },
+    "/users/{userId}/placementResults/{resultId}": {
+      "schema": { "$ref": "#/entities/PlacementResult" },
+      "description": "Immutable optional vocabulary placement test attempts belonging to a participant."
     }
   }
 }

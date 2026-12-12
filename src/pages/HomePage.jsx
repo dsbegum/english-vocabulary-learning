@@ -33,41 +33,97 @@ export default function HomePage({
   onStartPracticeSession,
 }) {
   const [isLevelChooserOpen, setIsLevelChooserOpen] = useState(false);
-  const { currentUser, isProfileLoading, profileError } = useAuth();
+  const [pendingLevelSwitch, setPendingLevelSwitch] = useState(null);
+  const [isSavingHomeLevel, setIsSavingHomeLevel] = useState(false);
+  const [homeLevelError, setHomeLevelError] = useState('');
+  const { currentUser, isProfileLoading, isSavingLevel, profileError } = useAuth();
   const isPracticeLockedByExam = Boolean(pendingExamSession);
 
   const selectedLevelInfo = LEVEL_OPTIONS.find(
     (level) => level.code === selectedLevel
   );
+  const pendingLevelInfo = LEVEL_OPTIONS.find(
+    (level) => level.code === pendingLevelSwitch?.levelCode
+  );
 
   useEffect(() => {
-    if (!isLevelChooserOpen) {
+    if (!isLevelChooserOpen && !pendingLevelSwitch) {
       return undefined;
     }
 
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setIsLevelChooserOpen(false);
+      if (event.key === 'Escape' && !isSavingHomeLevel) {
+        if (pendingLevelSwitch) {
+          setPendingLevelSwitch(null);
+          setHomeLevelError('');
+        } else {
+          setIsLevelChooserOpen(false);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLevelChooserOpen]);
+  }, [isLevelChooserOpen, pendingLevelSwitch, isSavingHomeLevel]);
+
+  const executeHomeLevelSave = async (levelCode, { startPractice = false } = {}) => {
+    if (isSavingHomeLevel) {
+      return;
+    }
+    setIsSavingHomeLevel(true);
+    setHomeLevelError('');
+    try {
+      const result = await onSelectLevel(levelCode);
+      if (result && result.ok === false) {
+        setHomeLevelError(
+          result.error || 'Could not save your selected level right now.'
+        );
+        return;
+      }
+      setPendingLevelSwitch(null);
+      setIsLevelChooserOpen(false);
+      if (startPractice && !isPracticeLockedByExam) {
+        onStartPracticeSession?.(result?.level || levelCode);
+        onNavigate('daily-practice');
+      }
+    } catch (error) {
+      setHomeLevelError(
+        error instanceof Error
+          ? error.message
+          : 'Could not save your selected level right now.'
+      );
+    } finally {
+      setIsSavingHomeLevel(false);
+    }
+  };
 
   const handleSelectLevel = (levelCode) => {
-    onSelectLevel(levelCode);
+    if (isSavingHomeLevel || isSavingLevel) {
+      return;
+    }
+    setHomeLevelError('');
+    if (levelCode === selectedLevel) {
+      return;
+    }
+    if (selectedLevel) {
+      setPendingLevelSwitch({ levelCode, startPractice: false });
+      return;
+    }
+    executeHomeLevelSave(levelCode, { startPractice: false });
   };
 
   const handleOpenLevelChooser = () => {
     if (isPracticeLockedByExam) {
       return;
     }
+    setHomeLevelError('');
     setIsLevelChooserOpen(true);
   };
 
   const handleCloseLevelChooser = () => {
-    setIsLevelChooserOpen(false);
+    if (!isSavingHomeLevel) {
+      setIsLevelChooserOpen(false);
+    }
   };
 
   const handleConfirmLevel = (levelCode) => {
@@ -75,10 +131,21 @@ export default function HomePage({
       setIsLevelChooserOpen(false);
       return;
     }
-    onSelectLevel(levelCode);
-    onStartPracticeSession?.(levelCode);
-    setIsLevelChooserOpen(false);
-    onNavigate('daily-practice');
+    if (isSavingHomeLevel || isSavingLevel) {
+      return;
+    }
+    setHomeLevelError('');
+    if (levelCode === selectedLevel) {
+      onStartPracticeSession?.(levelCode);
+      setIsLevelChooserOpen(false);
+      onNavigate('daily-practice');
+      return;
+    }
+    if (selectedLevel) {
+      setPendingLevelSwitch({ levelCode, startPractice: true });
+      return;
+    }
+    executeHomeLevelSave(levelCode, { startPractice: true });
   };
 
   return (
@@ -224,7 +291,7 @@ export default function HomePage({
           </div>
         </div>
 
-        {currentUser && profileError && (
+        {(homeLevelError || (currentUser && profileError)) && (
           <div
             role="alert"
             className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
@@ -233,7 +300,7 @@ export default function HomePage({
               className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
               aria-hidden="true"
             />
-            <p>{profileError}</p>
+            <p>{homeLevelError || profileError}</p>
           </div>
         )}
 
@@ -303,7 +370,9 @@ export default function HomePage({
                 ? 'archive'
                 : tool.id === 'revision'
                   ? 'revision'
-                  : null;
+                  : tool.id === 'progress'
+                    ? 'progress'
+                    : null;
 
             if (!targetRoute) {
               return (
@@ -464,6 +533,109 @@ export default function HomePage({
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {pendingLevelInfo && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4"
+          onClick={() => {
+            if (!isSavingHomeLevel) {
+              setPendingLevelSwitch(null);
+              setHomeLevelError('');
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="home-confirm-level-title"
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg space-y-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="space-y-2">
+              <h2
+                id="home-confirm-level-title"
+                className="font-display text-xl font-semibold text-slate-900"
+              >
+                Change selected level to {pendingLevelInfo.code}?
+              </h2>
+              <p className="text-sm leading-relaxed text-slate-600">
+                {selectedLevelInfo ? (
+                  <>
+                    You are changing your selected learning level from{' '}
+                    <span className="font-semibold text-slate-900">
+                      {selectedLevelInfo.code} — {selectedLevelInfo.label}
+                    </span>{' '}
+                    to{' '}
+                    <span className="font-semibold text-teal-800">
+                      {pendingLevelInfo.code} — {pendingLevelInfo.label}
+                    </span>
+                    .
+                  </>
+                ) : (
+                  <>
+                    You are setting your selected learning level to{' '}
+                    <span className="font-semibold text-teal-800">
+                      {pendingLevelInfo.code} — {pendingLevelInfo.label}
+                    </span>
+                    .
+                  </>
+                )}
+              </p>
+              <p className="text-xs leading-relaxed text-slate-500">
+                Your learned vocabulary, archive, difficult or mastered statuses, previous practice sessions, exam results, and placement test results will remain unchanged.
+              </p>
+            </div>
+
+            {homeLevelError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+              >
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                  aria-hidden="true"
+                />
+                <p>{homeLevelError}</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                disabled={isSavingHomeLevel}
+                onClick={() => {
+                  setPendingLevelSwitch(null);
+                  setHomeLevelError('');
+                }}
+                className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={isSavingHomeLevel}
+                onClick={() =>
+                  executeHomeLevelSave(pendingLevelInfo.code, {
+                    startPractice: Boolean(pendingLevelSwitch?.startPractice),
+                  })
+                }
+                className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isSavingHomeLevel
+                    ? 'Saving...'
+                    : homeLevelError
+                      ? 'Retry Save'
+                      : pendingLevelSwitch?.startPractice
+                        ? `Confirm & Start ${pendingLevelInfo.code}`
+                        : `Confirm ${pendingLevelInfo.code}`}
+                </span>
+              </button>
             </div>
           </div>
         </div>
