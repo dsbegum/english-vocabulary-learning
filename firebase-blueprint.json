@@ -22,6 +22,11 @@
           "description": "Selected CEFR proficiency level.",
           "enum": ["A1", "A2", "B1", "B2", "C1", "C2"]
         },
+        "placementInvitationStatus": {
+          "type": "string",
+          "description": "Tracks whether a newly registered participant has pending, accepted, or skipped status for the one-time placement test invitation.",
+          "enum": ["pending", "accepted", "skipped"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

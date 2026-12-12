@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
   Compass,
@@ -11,6 +10,7 @@ import {
 import { useAuth } from '../context/AuthContext.jsx';
 import { LEVEL_OPTIONS, LEVEL_PAGE_INFO } from '../data/appConfig.js';
 import { joinClasses } from '../utils/navigation.js';
+import PlacementTestButton from '../components/PlacementTestButton.jsx';
 
 export default function LevelSelectionPage({
   onNavigate,
@@ -228,14 +228,9 @@ export default function LevelSelectionPage({
           </div>
         </div>
 
-        <button
-          type="button"
+        <PlacementTestButton
           onClick={() => onNavigate('placement-test')}
-          className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-teal-600 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-        >
-          <span>Take Optional Placement Test</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+        />
       </div>
 
       <section aria-label="English CEFR levels">

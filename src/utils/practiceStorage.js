@@ -6,6 +6,7 @@ const PLACEMENT_RESULTS_STORAGE_KEY = 'english_vocab_placement_results_v1';
 const ACTIVE_PLACEMENT_VIEW_STORAGE_KEY = 'english_vocab_active_placement_view_v1';
 const TAB_STATE_STORAGE_KEY = 'english_vocab_tab_state_v1';
 const FIRESTORE_MIGRATION_STORAGE_KEY = 'english_vocab_firestore_migrated_v1';
+const PLACEMENT_INVITATION_STORAGE_KEY = 'english_vocab_placement_invitation_v1';
 
 const VALID_WORD_STATUSES = new Set(['learned', 'difficult', 'mastered']);
 const VALID_SESSION_STATUSES = new Set(['in_progress', 'completed']);
@@ -1026,4 +1027,52 @@ export function saveActivePlacementViewId(resultId, uid = null) {
     // Ignore storage errors safely.
   }
 }
+
+export function loadPlacementInvitationFallback(uid = null) {
+  if (
+    typeof window === 'undefined' ||
+    !window.localStorage ||
+    typeof uid !== 'string' ||
+    !uid.trim()
+  ) {
+    return null;
+  }
+  try {
+    const key = getScopedStorageKey(PLACEMENT_INVITATION_STORAGE_KEY, uid);
+    const raw = window.localStorage.getItem(key);
+    const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (
+      normalized === 'pending' ||
+      normalized === 'accepted' ||
+      normalized === 'skipped'
+    ) {
+      return normalized;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePlacementInvitationFallback(status, uid = null) {
+  if (
+    typeof window === 'undefined' ||
+    !window.localStorage ||
+    typeof uid !== 'string' ||
+    !uid.trim()
+  ) {
+    return;
+  }
+  try {
+    const key = getScopedStorageKey(PLACEMENT_INVITATION_STORAGE_KEY, uid);
+    if (status === 'pending' || status === 'accepted' || status === 'skipped') {
+      window.localStorage.setItem(key, status);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors safely.
+  }
+}
+
 

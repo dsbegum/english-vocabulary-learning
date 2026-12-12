@@ -34,11 +34,16 @@ service cloud.firestore {
       return level is string && level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'MIXED'];
     }
 
+    function isValidPlacementInvitationStatus(status) {
+      return status is string && status in ['pending', 'accepted', 'skipped'];
+    }
+
     function isValidNewUserProfile(userId) {
       return request.resource.data.keys().hasOnly([
           'uid',
           'email',
           'selectedLevel',
+          'placementInvitationStatus',
           'createdAt',
           'updatedAt'
         ])
@@ -54,6 +59,10 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.email.size() <= 320
         && isValidLevel(request.resource.data.selectedLevel)
+        && (
+          !('placementInvitationStatus' in request.resource.data) ||
+          isValidPlacementInvitationStatus(request.resource.data.placementInvitationStatus)
+        )
         && request.resource.data.createdAt is timestamp
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.createdAt == request.time
@@ -65,6 +74,7 @@ service cloud.firestore {
           'uid',
           'email',
           'selectedLevel',
+          'placementInvitationStatus',
           'createdAt',
           'updatedAt'
         ])
@@ -80,10 +90,15 @@ service cloud.firestore {
         && request.resource.data.email == resource.data.email
         && request.resource.data.createdAt == resource.data.createdAt
         && isValidLevel(request.resource.data.selectedLevel)
+        && (
+          !('placementInvitationStatus' in request.resource.data) ||
+          isValidPlacementInvitationStatus(request.resource.data.placementInvitationStatus)
+        )
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'selectedLevel',
+          'placementInvitationStatus',
           'updatedAt'
         ]);
     }

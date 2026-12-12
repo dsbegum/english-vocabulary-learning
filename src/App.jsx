@@ -15,6 +15,9 @@ import CreateAccountPage from './pages/CreateAccountPage.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import PlacementTestPage from './pages/PlacementTestPage.jsx';
 import ProgressPage from './pages/ProgressPage.jsx';
+import PlacementInvitationModal, {
+  shouldShowPlacementInvitation,
+} from './components/PlacementInvitationModal.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { vocabulary as initialVocabulary } from './data/vocabulary.js';
 import {
@@ -55,7 +58,10 @@ function AppContent() {
     currentUser,
     isAuthLoading,
     userProfile,
+    isProfileLoading,
+    isSavingPlacementInvitation,
     saveSelectedLevel,
+    savePlacementInvitationDecision,
   } = useAuth();
 
   const activeUid = currentUser?.uid || null;
@@ -84,6 +90,7 @@ function AppContent() {
   const [learningDataError, setLearningDataError] = useState('');
   const [practiceSyncError, setPracticeSyncError] = useState('');
   const [authStatusBanner, setAuthStatusBanner] = useState('');
+  const [placementInvitationError, setPlacementInvitationError] = useState('');
   const [hydrationRetryCounter, setHydrationRetryCounter] = useState(0);
 
   const prevAuthUidRef = useRef(null);
@@ -182,6 +189,7 @@ function AppContent() {
     setPlacementResults([]);
     setLearningDataError('');
     setPracticeSyncError('');
+    setPlacementInvitationError('');
 
     if (!activeUid) {
       const nextProgress = loadPracticeProgress(null);
@@ -978,6 +986,49 @@ function AppContent() {
     Boolean(activeScope) &&
     hydratedScope === activeScope;
 
+  const isPlacementInvitationOpen = shouldShowPlacementInvitation({
+    isAuthLoading,
+    currentUser,
+    isProfileLoading,
+    isWorkspaceHydrated,
+    userProfile,
+    currentPage,
+  });
+
+  const handleAcceptPlacementInvitation = async () => {
+    if (isSavingPlacementInvitation) {
+      return;
+    }
+    setPlacementInvitationError('');
+    try {
+      await savePlacementInvitationDecision('accepted');
+      handleNavigate('placement-test');
+    } catch (error) {
+      setPlacementInvitationError(
+        error instanceof Error
+          ? error.message
+          : 'Could not save your response right now. Please try again.'
+      );
+    }
+  };
+
+  const handleSkipPlacementInvitation = async () => {
+    if (isSavingPlacementInvitation) {
+      return;
+    }
+    setPlacementInvitationError('');
+    try {
+      await savePlacementInvitationDecision('skipped');
+      handleNavigate('home');
+    } catch (error) {
+      setPlacementInvitationError(
+        error instanceof Error
+          ? error.message
+          : 'Could not save your response right now. Please try again.'
+      );
+    }
+  };
+
   const renderPage = () => {
     switch (currentPage) {
       case 'sign-in':
@@ -1190,6 +1241,13 @@ function AppContent() {
   return (
     <MainLayout currentPage={currentPage} onNavigate={handleNavigate}>
       {renderPage()}
+      <PlacementInvitationModal
+        isOpen={isPlacementInvitationOpen}
+        isSaving={isSavingPlacementInvitation}
+        errorMessage={placementInvitationError}
+        onTakePlacementTest={handleAcceptPlacementInvitation}
+        onSkip={handleSkipPlacementInvitation}
+      />
     </MainLayout>
   );
 }

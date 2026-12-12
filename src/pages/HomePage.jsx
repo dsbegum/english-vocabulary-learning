@@ -17,6 +17,7 @@ import {
   LEVEL_OPTIONS,
 } from '../data/appConfig.js';
 import { joinClasses } from '../utils/navigation.js';
+import PlacementTestButton from '../components/PlacementTestButton.jsx';
 
 const TOOL_ICONS = {
   archive: Archive,
@@ -256,14 +257,14 @@ export default function HomePage({
         aria-labelledby="level-heading"
         className="border-t border-slate-200 pt-10"
       >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2
             id="level-heading"
             className="font-display text-xl font-semibold text-slate-900 sm:text-2xl"
           >
             Choose your starting level
           </h2>
-          <div className="flex flex-wrap items-center gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm sm:gap-4">
             <span className="text-slate-500">
               {currentUser && isProfileLoading
                 ? 'Loading saved level...'
@@ -271,16 +272,9 @@ export default function HomePage({
                   ? `Selected: ${selectedLevelInfo.code} · ${selectedLevelInfo.label}`
                   : 'Select a level to preview'}
             </span>
-            <button
-              type="button"
+            <PlacementTestButton
               onClick={() => onNavigate('placement-test')}
-              className="cursor-pointer font-medium text-teal-700 underline-offset-4 hover:text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
-            >
-              Take optional placement test
-            </button>
-            <span className="text-slate-300" aria-hidden="true">
-              &middot;
-            </span>
+            />
             <button
               type="button"
               onClick={() => onNavigate('levels')}

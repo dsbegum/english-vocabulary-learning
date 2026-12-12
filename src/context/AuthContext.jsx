@@ -15,7 +15,9 @@ import {
 } from '../firebase/firebase.js';
 import {
   loadOrCreateUserProfile,
+  normalizePlacementInvitationStatus,
   normalizeSelectedLevel,
+  updateUserPlacementInvitationStatus,
   updateUserSelectedLevel,
 } from '../firebase/userProfile.js';
 
@@ -28,20 +30,28 @@ export function AuthProvider({ children }) {
   const [userProfile, setUserProfile] = useState(null);
   const [isProfileLoading, setIsProfileLoading] = useState(false);
   const [isSavingLevel, setIsSavingLevel] = useState(false);
+  const [isSavingPlacementInvitation, setIsSavingPlacementInvitation] =
+    useState(false);
   const [profileError, setProfileError] = useState('');
 
   const activeUidRef = useRef(null);
   const loadedUidRef = useRef(null);
+  const isCreatingAccountRef = useRef(false);
+  const newlyRegisteredUidRef = useRef(null);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthChanges((user) => {
       const nextUid = user?.uid || null;
+      if (nextUid && isCreatingAccountRef.current) {
+        newlyRegisteredUidRef.current = nextUid;
+      }
       if (activeUidRef.current !== nextUid) {
         activeUidRef.current = nextUid;
         loadedUidRef.current = null;
         setUserProfile(null);
         setProfileError('');
         setIsSavingLevel(false);
+        setIsSavingPlacementInvitation(false);
         setIsProfileLoading(Boolean(nextUid));
       }
       setCurrentUser(user || null);
@@ -69,9 +79,15 @@ export function AuthProvider({ children }) {
     setIsProfileLoading(true);
 
     try {
-      const profile = await loadOrCreateUserProfile(user);
+      const isNewRegistration = newlyRegisteredUidRef.current === targetUid;
+      const profile = await loadOrCreateUserProfile(user, {
+        isNewRegistration,
+      });
       if (activeUidRef.current !== targetUid) {
         return null;
+      }
+      if (newlyRegisteredUidRef.current === targetUid) {
+        newlyRegisteredUidRef.current = null;
       }
       loadedUidRef.current = targetUid;
       setUserProfile(profile);
@@ -107,6 +123,8 @@ export function AuthProvider({ children }) {
   }, [isAuthLoading, currentUser, fetchProfileForUser]);
 
   const signIn = async (email, password) => {
+    newlyRegisteredUidRef.current = null;
+    isCreatingAccountRef.current = false;
     try {
       const credential = await signInWithEmail(email, password);
       return credential.user;
@@ -121,8 +139,12 @@ export function AuthProvider({ children }) {
   };
 
   const createAccount = async (email, password) => {
+    isCreatingAccountRef.current = true;
     try {
       const credential = await createAccountWithEmail(email, password);
+      if (credential?.user?.uid) {
+        newlyRegisteredUidRef.current = credential.user.uid;
+      }
       return credential.user;
     } catch (error) {
       throw new Error(
@@ -131,6 +153,8 @@ export function AuthProvider({ children }) {
           'Could not create your account right now.'
         )
       );
+    } finally {
+      isCreatingAccountRef.current = false;
     }
   };
 
@@ -138,10 +162,13 @@ export function AuthProvider({ children }) {
     try {
       activeUidRef.current = null;
       loadedUidRef.current = null;
+      isCreatingAccountRef.current = false;
+      newlyRegisteredUidRef.current = null;
       setUserProfile(null);
       setProfileError('');
       setIsProfileLoading(false);
       setIsSavingLevel(false);
+      setIsSavingPlacementInvitation(false);
       await signOutUser();
     } catch (error) {
       throw new Error(
@@ -169,6 +196,7 @@ export function AuthProvider({ children }) {
         if (activeUidRef.current === targetUid) {
           loadedUidRef.current = targetUid;
           setUserProfile((prev) => ({
+            ...(prev || {}),
             uid: targetUid,
             email: prev?.email || currentUser.email || '',
             selectedLevel: validLevel,
@@ -195,6 +223,44 @@ export function AuthProvider({ children }) {
     [currentUser]
   );
 
+  const savePlacementInvitationDecision = useCallback(
+    async (status) => {
+      const normalized = normalizePlacementInvitationStatus(status);
+      if (!normalized || normalized === 'pending') {
+        throw new Error('Invalid placement invitation decision.');
+      }
+      if (!currentUser?.uid) {
+        throw new Error('Please sign in to save your invitation preference.');
+      }
+
+      const targetUid = currentUser.uid;
+      setIsSavingPlacementInvitation(true);
+      try {
+        const savedStatus = await updateUserPlacementInvitationStatus(
+          currentUser,
+          normalized
+        );
+        if (activeUidRef.current === targetUid && savedStatus) {
+          setUserProfile((prev) =>
+            prev && prev.uid === targetUid
+              ? {
+                  ...prev,
+                  placementInvitationStatus: savedStatus,
+                  updatedAt: new Date(),
+                }
+              : prev
+          );
+        }
+        return savedStatus;
+      } finally {
+        if (activeUidRef.current === targetUid) {
+          setIsSavingPlacementInvitation(false);
+        }
+      }
+    },
+    [currentUser]
+  );
+
   const retryLoadProfile = useCallback(() => {
     if (!currentUser?.uid) {
       return Promise.resolve(null);
@@ -208,11 +274,13 @@ export function AuthProvider({ children }) {
     userProfile,
     isProfileLoading,
     isSavingLevel,
+    isSavingPlacementInvitation,
     profileError,
     signIn,
     createAccount,
     signOut,
     saveSelectedLevel,
+    savePlacementInvitationDecision,
     retryLoadProfile,
   };
 

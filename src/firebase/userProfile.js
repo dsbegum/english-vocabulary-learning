@@ -5,10 +5,15 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
+import {
+  loadPlacementInvitationFallback,
+  savePlacementInvitationFallback,
+} from '../utils/practiceStorage.js';
 import { auth, db } from './firebase.js';
 
 const USERS_COLLECTION = 'users';
 const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+const VALID_INVITATION_STATUSES = new Set(['pending', 'accepted', 'skipped']);
 
 const pendingProfileLoads = new Map();
 
@@ -18,6 +23,28 @@ export function normalizeSelectedLevel(level) {
   }
   const normalized = level.trim().toUpperCase();
   return VALID_CEFR_LEVELS.has(normalized) ? normalized : null;
+}
+
+export function normalizePlacementInvitationStatus(status) {
+  if (typeof status !== 'string') {
+    return null;
+  }
+  const normalized = status.trim().toLowerCase();
+  return VALID_INVITATION_STATUSES.has(normalized) ? normalized : null;
+}
+
+export function isNewlyCreatedAuthAccount(user) {
+  const creationTime = user?.metadata?.creationTime;
+  const lastSignInTime = user?.metadata?.lastSignInTime;
+  if (!creationTime || !lastSignInTime) {
+    return false;
+  }
+  const createdMs = Date.parse(creationTime);
+  const lastSignInMs = Date.parse(lastSignInTime);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(lastSignInMs)) {
+    return false;
+  }
+  return Math.abs(lastSignInMs - createdMs) <= 15000;
 }
 
 function logFirestoreError(error, operationType, path) {
@@ -60,7 +87,10 @@ export function getFirestoreErrorMessage(error, fallbackMessage) {
   }
 }
 
-export async function loadOrCreateUserProfile(user) {
+export async function loadOrCreateUserProfile(
+  user,
+  { isNewRegistration = false } = {}
+) {
   if (!user?.uid) {
     return null;
   }
@@ -89,39 +119,92 @@ export async function loadOrCreateUserProfile(user) {
 
     if (snapshot.exists()) {
       const data = snapshot.data() || {};
+      const firestoreInvitationStatus = normalizePlacementInvitationStatus(
+        data.placementInvitationStatus
+      );
+      const fallbackStatus = loadPlacementInvitationFallback(uid);
+      // Existing user documents created prior to this feature have no invitation field
+      // and must NEVER trigger the new-user welcome popup.
+      const resolvedInvitationStatus =
+        firestoreInvitationStatus ||
+        (fallbackStatus === 'accepted' || fallbackStatus === 'skipped'
+          ? fallbackStatus
+          : fallbackStatus === 'pending' &&
+              (isNewRegistration || isNewlyCreatedAuthAccount(user))
+            ? 'pending'
+            : null);
+
       return {
         uid,
-        email: typeof data.email === 'string' && data.email ? data.email : user.email || '',
+        email:
+          typeof data.email === 'string' && data.email
+            ? data.email
+            : user.email || '',
         selectedLevel: normalizeSelectedLevel(data.selectedLevel),
+        placementInvitationStatus: resolvedInvitationStatus,
         createdAt: data.createdAt || null,
         updatedAt: data.updatedAt || null,
       };
     }
 
+    const shouldInviteNewUser =
+      Boolean(isNewRegistration) || isNewlyCreatedAuthAccount(user);
+    const initialInvitationStatus = shouldInviteNewUser ? 'pending' : null;
+
     const newProfilePayload = {
       uid,
       email: user.email || '',
       selectedLevel: null,
+      ...(initialInvitationStatus
+        ? { placementInvitationStatus: initialInvitationStatus }
+        : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
     try {
       await setDoc(userRef, newProfilePayload);
+      if (initialInvitationStatus) {
+        savePlacementInvitationFallback(initialInvitationStatus, uid);
+      }
     } catch (error) {
-      logFirestoreError(error, 'create', path);
-      throw new Error(
-        getFirestoreErrorMessage(
-          error,
-          'Could not create your participant profile.'
-        )
-      );
+      // If deployed Firestore rules have not been updated yet for the new field,
+      // fall back to creating the base profile document and tracking status locally per UID.
+      if (error?.code === 'permission-denied' && initialInvitationStatus) {
+        try {
+          await setDoc(userRef, {
+            uid,
+            email: user.email || '',
+            selectedLevel: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          savePlacementInvitationFallback(initialInvitationStatus, uid);
+        } catch (fallbackError) {
+          logFirestoreError(fallbackError, 'create', path);
+          throw new Error(
+            getFirestoreErrorMessage(
+              fallbackError,
+              'Could not create your participant profile.'
+            )
+          );
+        }
+      } else {
+        logFirestoreError(error, 'create', path);
+        throw new Error(
+          getFirestoreErrorMessage(
+            error,
+            'Could not create your participant profile.'
+          )
+        );
+      }
     }
 
     return {
       uid,
       email: user.email || '',
       selectedLevel: null,
+      placementInvitationStatus: initialInvitationStatus,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -133,6 +216,76 @@ export async function loadOrCreateUserProfile(user) {
   } finally {
     pendingProfileLoads.delete(uid);
   }
+}
+
+export async function updateUserPlacementInvitationStatus(user, status) {
+  if (!user?.uid) {
+    return null;
+  }
+
+  if (auth.currentUser?.uid && auth.currentUser.uid !== user.uid) {
+    throw new Error(
+      'Permission denied: your active account does not match the target profile.'
+    );
+  }
+
+  const normalizedStatus = normalizePlacementInvitationStatus(status);
+  if (!normalizedStatus || normalizedStatus === 'pending') {
+    throw new Error('Invalid placement invitation decision.');
+  }
+
+  const uid = user.uid;
+  const path = `${USERS_COLLECTION}/${uid}`;
+  const userRef = doc(db, USERS_COLLECTION, uid);
+
+  try {
+    await updateDoc(userRef, {
+      placementInvitationStatus: normalizedStatus,
+      updatedAt: serverTimestamp(),
+    });
+    savePlacementInvitationFallback(normalizedStatus, uid);
+  } catch (error) {
+    if (error?.code === 'not-found') {
+      try {
+        await setDoc(userRef, {
+          uid,
+          email: user.email || '',
+          selectedLevel: null,
+          placementInvitationStatus: normalizedStatus,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        savePlacementInvitationFallback(normalizedStatus, uid);
+      } catch (createError) {
+        if (createError?.code === 'permission-denied') {
+          savePlacementInvitationFallback(normalizedStatus, uid);
+          return normalizedStatus;
+        }
+        logFirestoreError(createError, 'create', path);
+        throw new Error(
+          getFirestoreErrorMessage(
+            createError,
+            'Could not save your placement invitation response.'
+          )
+        );
+      }
+    } else if (error?.code === 'permission-denied') {
+      // Allow graceful local per-UID persistence if Firestore rules have not yet
+      // been redeployed to allow placementInvitationStatus.
+      savePlacementInvitationFallback(normalizedStatus, uid);
+      return normalizedStatus;
+    } else {
+      logFirestoreError(error, 'update', path);
+      throw new Error(
+        getFirestoreErrorMessage(
+          error,
+          'Could not save your placement invitation response.'
+        )
+      );
+    }
+  }
+
+  return normalizedStatus;
 }
 
 export async function updateUserSelectedLevel(user, level) {
