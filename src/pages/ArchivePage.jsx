@@ -117,8 +117,15 @@ export default function ArchivePage({
   const [pendingArchiveAttemptToSave, setPendingArchiveAttemptToSave] =
     useState(null);
   const [archiveStatusError, setArchiveStatusError] = useState('');
+  const [isLeaveArchiveExamOpen, setIsLeaveArchiveExamOpen] = useState(false);
   const hasSubmittedArchiveAttemptRef = useRef(false);
   const isSubmittingArchiveRef = useRef(false);
+
+  const scrollArchiveToTop = () => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const archivedWords = getLearnedVocabulary(vocabularyList, learnedWordIds);
   const suitableArchiveWords = useMemo(() => {
@@ -231,11 +238,13 @@ export default function ArchivePage({
 
   const handleExitArchiveExam = () => {
     setArchiveExamSession(null);
+    setIsLeaveArchiveExamOpen(false);
     setIsSavingArchiveExam(false);
     setArchiveExamSaveError('');
     setPendingArchiveAttemptToSave(null);
     hasSubmittedArchiveAttemptRef.current = false;
     isSubmittingArchiveRef.current = false;
+    scrollArchiveToTop();
   };
 
   const handleSelectArchiveChoice = (choiceId) => {
@@ -291,6 +300,7 @@ export default function ArchivePage({
         isSubmitted: false,
       };
     });
+    scrollArchiveToTop();
   };
 
   const handleChangeArchiveMatches = (nextMatches) => {
@@ -412,6 +422,41 @@ export default function ArchivePage({
       );
     }
   };
+
+  useEffect(() => {
+    const handleAndroidBack = (event) => {
+      if (archiveExamSession) {
+        event.preventDefault();
+        if (archiveExamSession.phase === 'results') {
+          setArchiveExamSession(null);
+          setIsLeaveArchiveExamOpen(false);
+          scrollArchiveToTop();
+          return;
+        }
+        setIsLeaveArchiveExamOpen(true);
+        return;
+      }
+
+      if (isRevisionMode && !initialRevisionMode) {
+        event.preventDefault();
+        setIsRevisionMode(false);
+        scrollArchiveToTop();
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && isLeaveArchiveExamOpen) {
+        setIsLeaveArchiveExamOpen(false);
+      }
+    };
+
+    window.addEventListener('app:android-back', handleAndroidBack);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('app:android-back', handleAndroidBack);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [archiveExamSession, isRevisionMode, initialRevisionMode, isLeaveArchiveExamOpen]);
 
   if (archiveExamSession) {
     const { phase, questions, currentIndex, selectedChoiceId, isSubmitted, result } =
@@ -632,7 +677,7 @@ export default function ArchivePage({
                     : 'Choose the vocabulary word that matches this definition:'}
                 </p>
 
-                <blockquote className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 font-display text-lg leading-relaxed font-medium text-slate-900 sm:text-xl">
+                <blockquote className="mt-3 break-words rounded-xl border border-slate-200 bg-slate-50/70 p-4 font-display text-lg leading-relaxed font-medium text-slate-900 sm:text-xl">
                   &ldquo;{currentQuestion.prompt}&rdquo;
                 </blockquote>
 
@@ -686,7 +731,7 @@ export default function ArchivePage({
                           {optionLetter}
                         </span>
 
-                        <span className="flex-1 font-medium">{choice.text}</span>
+                        <span className="min-w-0 flex-1 break-words font-medium">{choice.text}</span>
 
                         {isSubmitted && isCorrectChoice && (
                           <CheckCircle2
@@ -774,6 +819,51 @@ export default function ArchivePage({
             </div>
           </div>
         )}
+
+        {isLeaveArchiveExamOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+            onClick={() => setIsLeaveArchiveExamOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="leave-archive-exam-title"
+              className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg space-y-5"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="space-y-2">
+                <h2
+                  id="leave-archive-exam-title"
+                  className="font-display text-xl font-semibold text-slate-900"
+                >
+                  Leave Archive Exam?
+                </h2>
+                <p className="text-sm leading-relaxed text-slate-600">
+                  Your current archive exam answers have not been submitted yet. Leaving now will return to your Vocabulary Archive without saving this attempt.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsLeaveArchiveExamOpen(false)}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                >
+                  Stay in Exam
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExitArchiveExam}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                >
+                  Exit Archive Exam
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -818,29 +908,48 @@ export default function ArchivePage({
             Practise words from your learned archive one at a time. Revision stays separate from your daily new-word sessions.
           </p>
 
-          {archivedWords.length > 0 && (
-            <div
-              role="progressbar"
-              aria-valuemin={1}
-              aria-valuemax={archivedWords.length}
-              aria-valuenow={safeIndex + 1}
-              aria-label={`Revision progress: word ${safeIndex + 1} of ${archivedWords.length}`}
-              className="grid gap-2 pt-2"
-              style={{
-                gridTemplateColumns: `repeat(${archivedWords.length}, minmax(0, 1fr))`,
-              }}
-            >
-              {archivedWords.map((item, index) => (
-                <div
-                  key={item.id}
-                  className={joinClasses(
-                    'h-1.5 rounded-full transition-colors duration-150',
-                    index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
-                  )}
-                />
-              ))}
-            </div>
-          )}
+          {archivedWords.length > 0 &&
+            (archivedWords.length <= 15 ? (
+              <div
+                role="progressbar"
+                aria-valuemin={1}
+                aria-valuemax={archivedWords.length}
+                aria-valuenow={safeIndex + 1}
+                aria-label={`Revision progress: word ${safeIndex + 1} of ${archivedWords.length}`}
+                className="grid gap-1.5 pt-2 sm:gap-2"
+                style={{
+                  gridTemplateColumns: `repeat(${archivedWords.length}, minmax(0, 1fr))`,
+                }}
+              >
+                {archivedWords.map((item, index) => (
+                  <div
+                    key={item.id}
+                    className={joinClasses(
+                      'h-1.5 rounded-full transition-colors duration-150',
+                      index <= safeIndex ? 'bg-teal-600' : 'bg-slate-200'
+                    )}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div
+                role="progressbar"
+                aria-valuemin={1}
+                aria-valuemax={archivedWords.length}
+                aria-valuenow={safeIndex + 1}
+                aria-label={`Revision progress: word ${safeIndex + 1} of ${archivedWords.length}`}
+                className="pt-2"
+              >
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-teal-600 transition-all duration-150"
+                    style={{
+                      width: `${Math.round(((safeIndex + 1) / archivedWords.length) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
         </section>
 
         {archivedWords.length === 0 ? (
@@ -915,7 +1024,7 @@ export default function ArchivePage({
                     />
                   </div>
 
-                  <h2 className="mt-4 font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+                  <h2 className="mt-4 break-words font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
                     {currentWord.word}
                   </h2>
 
@@ -965,9 +1074,10 @@ export default function ArchivePage({
               <div className="flex items-center justify-between gap-3 sm:justify-end">
                 <button
                   type="button"
-                  onClick={() =>
-                    setRevisionIndex((prev) => Math.max(0, prev - 1))
-                  }
+                  onClick={() => {
+                    setRevisionIndex((prev) => Math.max(0, prev - 1));
+                    scrollArchiveToTop();
+                  }}
                   disabled={isFirstWord}
                   className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white sm:flex-initial whitespace-nowrap shrink-0"
                 >
@@ -977,11 +1087,12 @@ export default function ArchivePage({
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setRevisionIndex((prev) =>
                       Math.min(archivedWords.length - 1, prev + 1)
-                    )
-                  }
+                    );
+                    scrollArchiveToTop();
+                  }}
                   disabled={isLastWord}
                   className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-teal-700 sm:flex-initial whitespace-nowrap shrink-0"
                 >
@@ -1017,7 +1128,7 @@ export default function ArchivePage({
             <button
               type="button"
               onClick={handleEnterRevision}
-              className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
               <span>Revision Mode</span>
@@ -1353,7 +1464,7 @@ export default function ArchivePage({
                       <WordStatusBadge status={status} />
                     </div>
 
-                    <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+                    <h2 className="mt-3 break-words font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
                       {entry.word}
                     </h2>
 
@@ -1375,7 +1486,7 @@ export default function ArchivePage({
                             onClick={() => handleWordStatusChange(entry.id, 'learned')}
                             aria-pressed={status === 'learned'}
                             className={joinClasses(
-                              'inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                              'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
                               status === 'learned'
                                 ? 'border-slate-700 bg-slate-800 text-white'
                                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -1395,7 +1506,7 @@ export default function ArchivePage({
                             }
                             aria-pressed={status === 'difficult'}
                             className={joinClasses(
-                              'inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                              'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
                               status === 'difficult'
                                 ? 'border-amber-600 bg-amber-600 text-white'
                                 : 'border-slate-200 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900'
@@ -1422,7 +1533,7 @@ export default function ArchivePage({
                             }
                             aria-pressed={status === 'mastered'}
                             className={joinClasses(
-                              'inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
+                              'inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0',
                               status === 'mastered'
                                 ? 'border-teal-700 bg-teal-700 text-white'
                                 : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-900'

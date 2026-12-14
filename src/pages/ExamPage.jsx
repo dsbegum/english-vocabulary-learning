@@ -74,6 +74,7 @@ export default function ExamPage({
   examHistory = [],
   onSaveExamAttempt,
   onNavigate,
+  onNavigateBack,
 }) {
   const [initialSavedExam] = useState(() => loadActiveExamProgress(storageUid));
   const [lockedSessionId, setLockedSessionId] = useState(() => {
@@ -278,6 +279,7 @@ export default function ExamPage({
   const [isSavingResult, setIsSavingResult] = useState(false);
   const [saveResultError, setSaveResultError] = useState('');
   const [pendingAttemptToSave, setPendingAttemptToSave] = useState(null);
+  const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const prevExamContextRef = useRef(
@@ -442,10 +444,14 @@ export default function ExamPage({
 
         clearActiveExamProgress(storageUid);
         setPendingAttemptToSave(null);
+        setIsLeaveConfirmOpen(false);
         setCompletedResult(savedAttempt);
         setPhase('results');
         setSelectedChoiceId(null);
         setIsSubmitted(false);
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       } catch (error) {
         setPendingAttemptToSave(attemptPayload);
         setSaveResultError(
@@ -600,6 +606,34 @@ export default function ExamPage({
     finalizeExam({ part2Expired: true });
   }, [phase, part2EndsAt, questions.length, nowMs, finalizeExam]);
 
+  useEffect(() => {
+    if (phase !== 'part1' && phase !== 'part2') {
+      setIsLeaveConfirmOpen(false);
+      return undefined;
+    }
+
+    const handleAndroidBack = (event) => {
+      if (questions.length === 0 || !effectiveLevel) {
+        return;
+      }
+      event.preventDefault();
+      setIsLeaveConfirmOpen(true);
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && isLeaveConfirmOpen) {
+        setIsLeaveConfirmOpen(false);
+      }
+    };
+
+    window.addEventListener('app:android-back', handleAndroidBack);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('app:android-back', handleAndroidBack);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [phase, questions.length, effectiveLevel, isLeaveConfirmOpen]);
+
   const part1RemainingSeconds = part1EndsAt
     ? Math.max(0, Math.ceil((part1EndsAt - nowMs) / 1000))
     : DAILY_EXAM_PART1_SECONDS;
@@ -671,6 +705,9 @@ export default function ExamPage({
     setCurrentIndex((prev) => prev + 1);
     setSelectedChoiceId(null);
     setIsSubmitted(false);
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleRestartExam = (overrideSessionId = null) => {
@@ -780,7 +817,7 @@ export default function ExamPage({
           </div>
 
           {effectiveLevel && questions.length > 0 && (
-            <div className="flex items-center gap-3 tabular-nums">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 tabular-nums">
               {phase === 'part1' && (
                 <span
                   aria-label={`Part 1 time remaining: ${formatCountdown(part1RemainingSeconds)}`}
@@ -1165,7 +1202,7 @@ export default function ExamPage({
                   : 'Choose the vocabulary word that matches this definition:'}
               </p>
 
-              <blockquote className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 font-display text-lg leading-relaxed font-medium text-slate-900 sm:text-xl">
+              <blockquote className="mt-3 break-words rounded-xl border border-slate-200 bg-slate-50/70 p-4 font-display text-lg leading-relaxed font-medium text-slate-900 sm:text-xl">
                 &ldquo;{currentQuestion.prompt}&rdquo;
               </blockquote>
 
@@ -1219,7 +1256,7 @@ export default function ExamPage({
                         {optionLetter}
                       </span>
 
-                      <span className="flex-1 font-medium">{choice.text}</span>
+                      <span className="min-w-0 flex-1 break-words font-medium">{choice.text}</span>
 
                       {isSubmitted && isCorrectChoice && (
                         <CheckCircle2
@@ -1314,6 +1351,58 @@ export default function ExamPage({
         isSignedIn={Boolean(storageUid)}
         onRetryAttemptSession={(sessionId) => handleRestartExam(sessionId)}
       />
+
+      {isLeaveConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          onClick={() => setIsLeaveConfirmOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-daily-exam-title"
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg space-y-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="space-y-2">
+              <h2
+                id="leave-daily-exam-title"
+                className="font-display text-xl font-semibold text-slate-900"
+              >
+                Leave Daily Exam?
+              </h2>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Your current exam answers are saved on this device, and the exam timer will keep running. Do you want to return to the previous screen?
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsLeaveConfirmOpen(false)}
+                className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              >
+                Stay in Exam
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLeaveConfirmOpen(false);
+                  if (onNavigateBack) {
+                    onNavigateBack();
+                  } else {
+                    onNavigate('home');
+                  }
+                }}
+                className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              >
+                Leave Exam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1385,7 +1474,7 @@ function ExamHistorySection({
                 className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
               >
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-slate-500">
                       <span className="font-semibold text-teal-800 tabular-nums">
                         CEFR {attempt.level}
@@ -1403,7 +1492,7 @@ function ExamHistorySection({
                         {formatExamDate(attempt.completedAt)}
                       </span>
                       <span aria-hidden="true">&middot;</span>
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="break-all font-mono text-[11px] text-slate-400">
                         {attempt.examId}
                       </span>
                     </div>

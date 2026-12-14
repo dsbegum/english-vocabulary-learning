@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import MainLayout from './components/MainLayout.jsx';
 import HomePage from './pages/HomePage.jsx';
@@ -33,7 +35,14 @@ import {
   upsertLearnedVocabularyWordInFirestore,
 } from './firebase/learningData.js';
 import { normalizeSelectedLevel } from './firebase/userProfile.js';
-import { DEFAULT_PAGE, getPageTitle } from './utils/navigation.js';
+import {
+  DEFAULT_PAGE,
+  createInitialNavigationStack,
+  getPageTitle,
+  popPageFromHistory,
+  pushPageToHistory,
+  resolveInitialPageId,
+} from './utils/navigation.js';
 import {
   createPracticeSessionId,
   getAllAssignedWordIds,
@@ -69,9 +78,7 @@ function AppContent() {
 
   const [initialTabState] = useState(() => loadTabNavigationState());
   const [currentPage, setCurrentPage] = useState(() =>
-    initialTabState.page && initialTabState.page !== 'add-vocabulary'
-      ? initialTabState.page
-      : DEFAULT_PAGE
+    resolveInitialPageId(initialTabState.page)
   );
   const [placementReturnPage, setPlacementReturnPage] = useState('home');
   const [selectedLevel, setSelectedLevel] = useState(() =>
@@ -97,6 +104,9 @@ function AppContent() {
   const syncedProfileRef = useRef(null);
   const activeScopeRef = useRef(activeScope);
   activeScopeRef.current = activeScope;
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const navigationStackRef = useRef(createInitialNavigationStack(currentPage));
   const hydrationRequestIdRef = useRef(0);
   const pendingSessionOpsRef = useRef(new Map());
 
@@ -420,15 +430,82 @@ function AppContent() {
   }, [isAuthLoading, activeScope, hydratedScope, currentPage, selectedLevel, activeUid]);
 
   const handleNavigate = (pageId) => {
-    if (pageId === 'placement-test' && currentPage !== 'placement-test') {
+    const safePage = resolveInitialPageId(pageId);
+    if (safePage === 'placement-test' && currentPage !== 'placement-test') {
       setPlacementReturnPage(currentPage || DEFAULT_PAGE);
     }
-    if (pageId !== 'sign-in' && authStatusBanner) {
+    if (safePage !== 'sign-in' && authStatusBanner) {
       setAuthStatusBanner('');
     }
-    setCurrentPage(pageId);
+    navigationStackRef.current = pushPageToHistory(
+      navigationStackRef.current,
+      safePage
+    );
+    setCurrentPage(safePage);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const performBackNavigation = useCallback(() => {
+    const { nextPage, nextStack, shouldExitApp } = popPageFromHistory(
+      navigationStackRef.current,
+      currentPageRef.current
+    );
+
+    if (shouldExitApp) {
+      if (Capacitor.isNativePlatform()) {
+        CapacitorApp.exitApp();
+      }
+      return;
+    }
+
+    navigationStackRef.current = nextStack;
+    currentPageRef.current = nextPage;
+    setCurrentPage(nextPage);
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) {
+      return undefined;
+    }
+
+    let listenerHandle = null;
+    let disposed = false;
+
+    CapacitorApp.addListener('backButton', () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        return;
+      }
+
+      if (typeof window !== 'undefined') {
+        const backEvent = new CustomEvent('app:android-back', {
+          cancelable: true,
+        });
+        if (!window.dispatchEvent(backEvent)) {
+          return;
+        }
+      }
+
+      performBackNavigation();
+    }).then((handle) => {
+      if (disposed) {
+        handle.remove();
+      } else {
+        listenerHandle = handle;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      listenerHandle?.remove();
+    };
+  }, [performBackNavigation]);
 
   const handleSelectLevel = useCallback(
     async (levelCode) => {
@@ -1124,6 +1201,7 @@ function AppContent() {
             examHistory={examHistory}
             onSaveExamAttempt={handleSaveExamAttempt}
             onNavigate={handleNavigate}
+            onNavigateBack={performBackNavigation}
           />
         );
       case 'daily-practice':

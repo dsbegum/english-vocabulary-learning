@@ -273,6 +273,12 @@ export default function DailyPracticePage({
     }, 150);
   };
 
+  const scrollPracticeToTop = () => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handlePrevious = () => {
     if (isFirstWord || isCompletingSession) {
       return;
@@ -284,6 +290,7 @@ export default function DailyPracticePage({
       onUpdateSessionIndex?.(activeInProgressSession.id, prevIndex);
     }
     setIsRevealed(false);
+    scrollPracticeToTop();
   };
 
   const handleNext = async () => {
@@ -296,6 +303,7 @@ export default function DailyPracticePage({
         setIsReviewingCompleted(false);
         setReviewIndex(0);
         setIsRevealed(false);
+        scrollPracticeToTop();
         return;
       }
 
@@ -311,6 +319,7 @@ export default function DailyPracticePage({
           setCompletedSessionId(finishedId);
           setIsReviewingCompleted(false);
           setIsRevealed(false);
+          scrollPracticeToTop();
         } catch (error) {
           setCompletionError(
             error instanceof Error
@@ -332,6 +341,7 @@ export default function DailyPracticePage({
       onUpdateSessionIndex?.(activeInProgressSession.id, nextIndex);
     }
     setIsRevealed(false);
+    scrollPracticeToTop();
   };
 
   const handleReviewAgain = () => {
@@ -341,6 +351,7 @@ export default function DailyPracticePage({
     setIsReviewingCompleted(true);
     setReviewIndex(0);
     setIsRevealed(false);
+    scrollPracticeToTop();
   };
 
   return (
@@ -618,9 +629,9 @@ export default function DailyPracticePage({
                 <button
                   type="button"
                   onClick={() => handleStartNewSession({ allowPartial: true })}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-700 bg-white px-5 py-2.5 text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-teal-700 bg-white px-5 py-2.5 text-center text-sm font-semibold text-teal-800 transition-colors duration-150 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-normal sm:whitespace-nowrap"
                 >
-                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     Practice {eligibleWords.length} Remaining{' '}
                     {eligibleWords.length === 1 ? 'Word' : 'Words'}
@@ -699,9 +710,9 @@ export default function DailyPracticePage({
                 <button
                   type="button"
                   onClick={() => handleStartNewSession({ allowPartial: true })}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-11 max-w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-center text-sm font-semibold text-white transition-colors duration-150 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-normal sm:whitespace-nowrap"
                 >
-                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     Practice {eligibleWords.length} Remaining{' '}
                     {eligibleWords.length === 1 ? 'Word' : 'Words'}
@@ -774,7 +785,7 @@ export default function DailyPracticePage({
                 </span>
               </div>
 
-              <h2 className="mt-5 font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+              <h2 className="mt-5 break-words font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
                 {currentWord.word}
               </h2>
 
@@ -942,7 +953,7 @@ function ReviewSection({ reviewWords, hasAnyLearnedWords }) {
                 <span>Previously learned</span>
               </div>
 
-              <h3 className="mt-3 font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+              <h3 className="mt-3 break-words font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
                 {entry.word}
               </h3>
 

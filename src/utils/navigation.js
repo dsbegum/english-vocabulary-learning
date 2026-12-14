@@ -2,6 +2,83 @@ import { APP_INFO, NAV_ITEMS } from '../data/appConfig.js';
 
 export const DEFAULT_PAGE = 'home';
 
+export const VALID_PAGE_IDS = new Set([
+  'home',
+  'levels',
+  'vocabulary',
+  'expressions',
+  'archive',
+  'revision',
+  'progress',
+  'about',
+  'lesson',
+  'daily-practice',
+  'exam',
+  'placement-test',
+  'sign-in',
+  'create-account',
+  'account',
+]);
+
+export function resolveInitialPageId(tabPage) {
+  if (typeof tabPage !== 'string') {
+    return DEFAULT_PAGE;
+  }
+  const normalized = tabPage.trim();
+  return VALID_PAGE_IDS.has(normalized) ? normalized : DEFAULT_PAGE;
+}
+
+export function createInitialNavigationStack(initialPage = DEFAULT_PAGE) {
+  const safePage = resolveInitialPageId(initialPage);
+  return safePage === DEFAULT_PAGE ? [DEFAULT_PAGE] : [DEFAULT_PAGE, safePage];
+}
+
+export function pushPageToHistory(stack, nextPage) {
+  const safeNext = resolveInitialPageId(nextPage);
+  const baseStack =
+    Array.isArray(stack) && stack.length > 0 ? stack : [DEFAULT_PAGE];
+
+  if (safeNext === DEFAULT_PAGE) {
+    return [DEFAULT_PAGE];
+  }
+
+  if (baseStack[baseStack.length - 1] === safeNext) {
+    return baseStack;
+  }
+
+  return [...baseStack, safeNext];
+}
+
+export function popPageFromHistory(stack, currentPage = DEFAULT_PAGE) {
+  const baseStack =
+    Array.isArray(stack) && stack.length > 0 ? stack : [DEFAULT_PAGE];
+
+  if (baseStack.length > 1) {
+    const nextStack = baseStack.slice(0, -1);
+    const nextPage = nextStack[nextStack.length - 1] || DEFAULT_PAGE;
+    return {
+      nextPage,
+      nextStack,
+      shouldExitApp: false,
+    };
+  }
+
+  const safeCurrent = resolveInitialPageId(currentPage);
+  if (safeCurrent !== DEFAULT_PAGE) {
+    return {
+      nextPage: DEFAULT_PAGE,
+      nextStack: [DEFAULT_PAGE],
+      shouldExitApp: false,
+    };
+  }
+
+  return {
+    nextPage: DEFAULT_PAGE,
+    nextStack: [DEFAULT_PAGE],
+    shouldExitApp: true,
+  };
+}
+
 export function getPageTitle(pageId) {
   if (pageId === 'lesson') {
     return `Today's Vocabulary · ${APP_INFO.name}`;

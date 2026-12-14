@@ -30,12 +30,12 @@ export default function Navbar({ currentPage, onNavigate }) {
     currentPage === 'account';
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 lg:px-8">
         <button
           type="button"
           onClick={() => handleSelectPage('home')}
-          className="cursor-pointer text-left font-display text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 sm:text-xl"
+          className="min-w-0 cursor-pointer truncate text-left font-display text-base font-semibold tracking-tight text-slate-900 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600 sm:text-xl sm:whitespace-nowrap sm:shrink-0"
         >
           {APP_INFO.name}
         </button>

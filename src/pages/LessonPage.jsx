@@ -30,15 +30,23 @@ export default function LessonPage({
   const isFirstWord = safeIndex === 0;
   const isLastWord = safeIndex >= words.length - 1;
 
+  const scrollLessonToTop = () => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handlePrevious = () => {
     if (!isFirstWord) {
       setCurrentIndex((prev) => prev - 1);
+      scrollLessonToTop();
     }
   };
 
   const handleNext = () => {
     if (!isLastWord) {
       setCurrentIndex((prev) => prev + 1);
+      scrollLessonToTop();
     }
   };
 
@@ -107,16 +115,16 @@ export default function LessonPage({
           <span>CEFR {activeLevel}</span>
         </div>
 
-        <h2 className="mt-4 font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+        <h2 className="mt-4 break-words font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
           {currentWord.word}
         </h2>
 
-        <dl className="mt-6 divide-y divide-slate-100 border-t border-slate-100">
+        <dl className="mt-6 min-w-0 divide-y divide-slate-100 border-t border-slate-100">
           <div className="py-5">
             <dt className="text-xs font-semibold tracking-wide text-slate-500">
               English definition
             </dt>
-            <dd className="mt-1.5 text-base leading-relaxed text-slate-800 sm:text-lg">
+            <dd className="mt-1.5 break-words text-base leading-relaxed text-slate-800 sm:text-lg">
               {currentWord.definition}
             </dd>
           </div>
@@ -125,7 +133,10 @@ export default function LessonPage({
             <dt className="text-xs font-semibold tracking-wide text-slate-500">
               Bangla meaning
             </dt>
-            <dd className="mt-1.5 text-lg font-medium leading-relaxed text-teal-900 sm:text-xl">
+            <dd
+              lang="bn"
+              className="mt-1.5 break-words text-lg font-medium leading-relaxed text-teal-900 sm:text-xl"
+            >
               {currentWord.banglaMeaning}
             </dd>
           </div>
@@ -134,7 +145,7 @@ export default function LessonPage({
             <dt className="text-xs font-semibold tracking-wide text-slate-500">
               Example sentence
             </dt>
-            <dd className="mt-1.5 text-base leading-relaxed text-slate-700">
+            <dd className="mt-1.5 break-words text-base leading-relaxed text-slate-700">
               &ldquo;{currentWord.example}&rdquo;
             </dd>
           </div>

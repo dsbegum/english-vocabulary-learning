@@ -121,10 +121,10 @@ export default function ExamResultsBreakdown({ attempt }) {
             {wordsNeedingRevision.map((item) => (
               <div
                 key={item.wordId || item.word}
-                className="py-3 first:pt-1 last:pb-0 space-y-1"
+                className="min-w-0 py-3 first:pt-1 last:pb-0 space-y-1"
               >
                 <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-display text-lg font-semibold text-slate-900">
+                  <span className="break-words font-display text-lg font-semibold text-slate-900">
                     {item.word}
                   </span>
                   {item.level && (
@@ -134,10 +134,10 @@ export default function ExamResultsBreakdown({ attempt }) {
                   )}
                 </div>
                 {item.definition && (
-                  <p className="text-sm text-slate-700">{item.definition}</p>
+                  <p className="break-words text-sm text-slate-700">{item.definition}</p>
                 )}
                 {item.banglaMeaning && (
-                  <p className="text-sm font-medium text-teal-900">
+                  <p lang="bn" className="break-words text-sm font-medium text-teal-900">
                     {item.banglaMeaning}
                   </p>
                 )}
@@ -157,11 +157,11 @@ export default function ExamResultsBreakdown({ attempt }) {
             {attempt.answers.map((item, index) => (
               <div
                 key={`${attempt.id || 'res'}-p1-${item.questionId}-${index}`}
-                className="p-4 space-y-2"
+                className="min-w-0 p-4 space-y-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-display text-lg font-semibold text-slate-900">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                    <span className="break-words font-display text-lg font-semibold text-slate-900">
                       {item.word}
                     </span>
                     {item.level && (
@@ -192,10 +192,10 @@ export default function ExamResultsBreakdown({ attempt }) {
                 </div>
 
                 {item.prompt && (
-                  <p className="text-sm italic text-slate-600">{item.prompt}</p>
+                  <p className="break-words text-sm italic text-slate-600">{item.prompt}</p>
                 )}
 
-                <div className="space-y-1 text-sm">
+                <div className="space-y-1 break-words text-sm">
                   <p className="text-slate-700">
                     <span className="font-medium text-slate-500">
                       Your answer:{' '}
@@ -223,7 +223,7 @@ export default function ExamResultsBreakdown({ attempt }) {
                       <span className="font-medium text-slate-500">
                         Bangla meaning:{' '}
                       </span>
-                      {item.banglaMeaning}
+                      <span lang="bn">{item.banglaMeaning}</span>
                     </p>
                   )}
                 </div>
@@ -243,11 +243,11 @@ export default function ExamResultsBreakdown({ attempt }) {
             {matchingAnswers.map((item, index) => (
               <div
                 key={`${attempt.id || 'res'}-p2-${item.wordId || item.word}-${index}`}
-                className="p-4 space-y-2"
+                className="min-w-0 p-4 space-y-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-display text-lg font-semibold text-slate-900">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                    <span className="break-words font-display text-lg font-semibold text-slate-900">
                       {item.word}
                     </span>
                     {item.partOfSpeech && (
@@ -277,7 +277,7 @@ export default function ExamResultsBreakdown({ attempt }) {
                   </span>
                 </div>
 
-                <div className="space-y-1 text-sm">
+                <div className="space-y-1 break-words text-sm">
                   {!item.isCorrect && (
                     <p className="text-slate-700">
                       <span className="font-medium text-slate-500">
@@ -299,7 +299,7 @@ export default function ExamResultsBreakdown({ attempt }) {
                       <span className="font-medium text-slate-500">
                         Bangla meaning:{' '}
                       </span>
-                      {item.correctBanglaMeaning}
+                      <span lang="bn">{item.correctBanglaMeaning}</span>
                     </p>
                   )}
                 </div>

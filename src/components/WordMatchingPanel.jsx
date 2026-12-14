@@ -143,7 +143,7 @@ export default function WordMatchingPanel({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="font-display text-lg font-semibold text-slate-900">
+                      <span className="break-words font-display text-lg font-semibold text-slate-900">
                         {leftItem.word}
                       </span>
                       {posAbbr && (
@@ -154,13 +154,13 @@ export default function WordMatchingPanel({
                     </div>
 
                     {isMatched && pairedOption ? (
-                      <p className="mt-1.5 line-clamp-2 text-xs text-teal-800">
+                      <p className="mt-1.5 line-clamp-2 break-words text-xs text-teal-800">
                         Matched: {pairedOption.definition}
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-slate-500">
                         {isSelected
-                          ? 'Selected — pick an English definition on the right'
+                          ? 'Selected — pick an English definition below or on the right'
                           : 'Not matched yet'}
                       </p>
                     )}
@@ -174,11 +174,11 @@ export default function WordMatchingPanel({
                 </button>
 
                 {isMatched && !disabled && (
-                  <div className="flex justify-end border-t border-teal-100/80 px-4 py-1.5">
+                  <div className="flex justify-end border-t border-teal-100/80 px-3 py-1">
                     <button
                       type="button"
                       onClick={(e) => handleClearSingleMatch(e, leftItem.wordId)}
-                      className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                      className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-teal-50 hover:text-slate-900"
                     >
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       <span>Clear match</span>
@@ -220,12 +220,12 @@ export default function WordMatchingPanel({
                         : 'border-slate-200 bg-white hover:border-slate-300'
                 )}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm leading-relaxed text-slate-800 sm:text-base">
+                <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <p className="min-w-0 break-words text-sm leading-relaxed text-slate-800 sm:text-base">
                     {rightItem.definition}
                   </p>
                   {ownerWord && (
-                    <span className="shrink-0 rounded-md border border-teal-200 bg-teal-100/70 px-2 py-0.5 text-xs font-semibold text-teal-900">
+                    <span className="self-start break-words rounded-md border border-teal-200 bg-teal-100/70 px-2 py-0.5 text-xs font-semibold text-teal-900 sm:shrink-0">
                       {ownerWord.word}
                     </span>
                   )}

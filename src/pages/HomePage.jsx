@@ -278,7 +278,7 @@ export default function HomePage({
             <button
               type="button"
               onClick={() => onNavigate('levels')}
-              className="cursor-pointer font-medium text-teal-700 underline-offset-4 hover:text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-10 cursor-pointer items-center py-1 font-medium text-teal-700 underline-offset-4 hover:text-teal-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 whitespace-nowrap shrink-0"
             >
               Explore all levels
             </button>
@@ -437,7 +437,7 @@ export default function HomePage({
             role="dialog"
             aria-modal="true"
             aria-labelledby="level-chooser-title"
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-lg sm:p-7"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-6 shadow-lg sm:p-7"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
